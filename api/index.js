@@ -35,7 +35,9 @@ function getActiveEngine(provider) {
 
 async function ensureFreshData(provider) {
   const now = Date.now();
-  if (lastPollAt && now - lastPollAt < MIN_POLL_GAP_MS) return;
+  const mkt = getIndianMarketStatus();
+  const gap = provider === 'angelone' && !mkt.isOpen && angelEngine.tickCount > 0 ? 60_000 : 15_000;
+  if (lastPollAt && now - lastPollAt < gap) return;
   lastPollAt = now;
 
   if (provider === 'angelone') {

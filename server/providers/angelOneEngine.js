@@ -166,6 +166,7 @@ export class AngelOneEngine {
     this.baselineFutOI = new Map();
     this.baselineOptOI = new Map();
     this.histCache = new Map(); // `${symbol}|${tf}` -> { fetchedAt, candles }
+    this.cooldownUntil = 0;
 
     this._initEmptyState();
   }
@@ -506,7 +507,11 @@ export class AngelOneEngine {
         return this._fetchQuotes(exchangeTokens, false);
       }
       if (!res.ok || !data?.status) {
-        throw new Error(data?.message || `Quote API HTTP ${res.status}`);
+        const msg = data?.message || `Quote API HTTP ${res.status}`;
+        if (res.status === 403 || res.status === 429 || /rate|exceed/i.test(msg)) {
+          this.cooldownUntil = Date.now() + 60_000;
+        }
+        throw new Error(msg);
       }
       if (Array.isArray(data?.data?.fetched)) {
         results.push(...data.data.fetched);
@@ -653,6 +658,9 @@ export class AngelOneEngine {
 
   async poll(opts = {}) {
     const fastMode = Boolean(opts.fast);
+    if (Date.now() < this.cooldownUntil && this.tickCount > 0) {
+      return { ok: true, throttled: true };
+    }
     try {
       if (!fastMode) await this.ensureScripMaster();
       if (!this.jwtToken) await this.login();
@@ -788,12 +796,10 @@ export class AngelOneEngine {
         return { name: sec.name, changePct: 0 };
       });
 
-      // Refresh NIFTY + BANKNIFTY option chains live on each poll (skipped in fast serverless mode to avoid 35MB cold start)
+      // Refresh 1 option chain alternately to stay well below Angel One rate limits
       if (!fastMode) {
-        await this.fetchOptionChain('NIFTY').catch(() => {});
-        if (this.tickCount % 2 === 1) {
-          await this.fetchOptionChain('BANKNIFTY').catch(() => {});
-        }
+        const ocSym = this.tickCount % 2 === 1 ? 'NIFTY' : 'BANKNIFTY';
+        await this.fetchOptionChain(ocSym).catch(() => {});
       }
 
       this.connected = true;
@@ -801,8 +807,19 @@ export class AngelOneEngine {
       this.lastUpdated = now.getTime();
       return { ok: true };
     } catch (err) {
+      const msg = err.message || 'Angel One polling error';
+      const isRateLimit = /403|429|rate|exceed/i.test(msg);
+      if (isRateLimit) {
+        this.cooldownUntil = Date.now() + 60_000;
+      }
+      // Keep showing real cached quotes instead of flashing red during brief rate-limit backoff
+      if (isRateLimit && this.tickCount > 0) {
+        this.lastError = null;
+        this.connected = true;
+        return { ok: true, throttled: true };
+      }
       this.connected = false;
-      this.lastError = err.message || 'Angel One polling error';
+      this.lastError = msg;
       return { ok: false, error: this.lastError };
     }
   }

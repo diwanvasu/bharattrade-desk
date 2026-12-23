@@ -78,7 +78,7 @@ if (activeProvider === 'mock' && !process.env.FORCE_MOCK) {
 
 let simRunning = true;
 let tickIntervalMs =
-  activeProvider === 'angelone' ? 4000 : activeProvider === 'yahoo' ? 10000 : activeProvider === 'delayed' ? 5000 : 1500;
+  activeProvider === 'angelone' ? 10000 : activeProvider === 'yahoo' ? 10000 : activeProvider === 'delayed' ? 5000 : 1500;
 let timer = null;
 let brokerPollInFlight = false;
 
@@ -137,14 +137,20 @@ function broadcastTick() {
   }
 }
 
+let lastAngelPollMs = 0;
+
 async function runTick() {
   if (!simRunning) return;
   if (activeProvider === 'angelone') {
+    const mkt = getIndianMarketStatus();
+    const minGap = mkt.isOpen || mkt.state === 'PRE_OPEN' ? 10_000 : 60_000;
+    if (angelEngine.tickCount > 0 && Date.now() - lastAngelPollMs < minGap) return;
     if (brokerPollInFlight) return;
     brokerPollInFlight = true;
+    lastAngelPollMs = Date.now();
     try {
       const res = await angelEngine.poll();
-      if (res.ok) {
+      if (res.ok && !res.throttled) {
         signalEngine.updatePositions(angelEngine);
         latestFoAlerts = foAlertEngine.evaluate(angelEngine, signalEngine);
       }
