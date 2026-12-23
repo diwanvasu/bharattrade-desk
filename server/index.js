@@ -34,6 +34,8 @@ function loadSavedBrokerConfig() {
     if (saved.ANGEL_LOCAL_IP && !process.env.ANGEL_LOCAL_IP) process.env.ANGEL_LOCAL_IP = saved.ANGEL_LOCAL_IP;
     if (saved.ANGEL_PUBLIC_IP && !process.env.ANGEL_PUBLIC_IP) process.env.ANGEL_PUBLIC_IP = saved.ANGEL_PUBLIC_IP;
     if (saved.ANGEL_MAC_ADDRESS && !process.env.ANGEL_MAC_ADDRESS) process.env.ANGEL_MAC_ADDRESS = saved.ANGEL_MAC_ADDRESS;
+    if (saved.TELEGRAM_BOT_TOKEN && !process.env.TELEGRAM_BOT_TOKEN) process.env.TELEGRAM_BOT_TOKEN = saved.TELEGRAM_BOT_TOKEN;
+    if (saved.TELEGRAM_CHAT_ID && !process.env.TELEGRAM_CHAT_ID) process.env.TELEGRAM_CHAT_ID = saved.TELEGRAM_CHAT_ID;
     if (saved.DATA_PROVIDER && !process.env.DATA_PROVIDER_LOCKED) process.env.DATA_PROVIDER = saved.DATA_PROVIDER;
   } catch {
     // ignore corrupt config file
