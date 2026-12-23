@@ -1791,7 +1791,27 @@ function handleTick(payload) {
   }
 }
 
+function startPolling() {
+  if (state.pollTimer) return;
+  if (state.eventSource) {
+    state.eventSource.close();
+    state.eventSource = null;
+  }
+  state.pollTimer = setInterval(async () => {
+    try {
+      const snap = await apiGet('/api/snapshot');
+      handleTick(snap);
+    } catch {
+      // ignore transient error
+    }
+  }, 10000);
+}
+
 function connectStream() {
+  if (state.payload?.serverless) {
+    startPolling();
+    return;
+  }
   if (state.eventSource) state.eventSource.close();
   const es = new EventSource('/api/stream');
   state.eventSource = es;
@@ -1799,6 +1819,11 @@ function connectStream() {
   es.onmessage = (e) => {
     try {
       const payload = JSON.parse(e.data);
+      if (payload.serverless) {
+        handleTick(payload);
+        startPolling();
+        return;
+      }
       handleTick(payload);
     } catch {
       // ignore malformed frames
@@ -1812,6 +1837,7 @@ function connectStream() {
       pill.className = 'status-pill offline';
       label.textContent = 'RECONNECTING';
     }
+    startPolling();
   };
 }
 
