@@ -1,0 +1,22 @@
+services:
+  bharattrade-desk:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bharattrade-desk:latest
+    container_name: bharattrade-desk
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+      - DATA_PROVIDER=${DATA_PROVIDER:-yahoo}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

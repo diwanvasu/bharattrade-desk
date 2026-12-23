@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Live Ticker Bar -->
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+              <polyline points="16 7 22 7 22 13"></polyline>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">BharatTrade <span class="brand-accent">Desk</span></div>
+            <div class="brand-sub">NSE · BSE · F&amp;O · IPO</div>
+          </div>
+        </div>
+
+        <div id="ticker-strip" class="ticker-strip" aria-live="polite"></div>
+
+        <div class="topbar-controls">
+          <div class="status-pill" id="conn-pill">
+            <span class="pulse-dot" id="conn-dot"></span>
+            <span id="provider-label">MOCK LIVE</span>
+          </div>
+          <div class="ist-clock" id="ist-clock">--:--:-- IST</div>
+          <div class="sim-controls">
+            <button class="btn btn-sm btn-ghost" id="btn-toggle-sim" title="Pause or Resume live feed">Pause</button>
+            <select id="speed-select" class="select-sm" title="Tick interval">
+              <option value="1000">1s</option>
+              <option value="1500" selected>1.5s</option>
+              <option value="2000">2s</option>
+              <option value="4000">4s</option>
+              <option value="5000">5s</option>
+              <option value="10000">10s</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <!-- Navigation Bar -->
+      <nav class="nav-bar" role="tablist" aria-label="Dashboard sections">
+        <button class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+          Live Market
+        </button>
+        <button class="nav-tab" data-tab="picks" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m16 10-5 5-3-3"></path></svg>
+          Call/Put &amp; Best Stocks
+        </button>
+        <button class="nav-tab" data-tab="fno" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="m19 9-5 5-4-4-3 3"></path></svg>
+          F&amp;O Analyzer
+          <span class="nav-badge" id="fo-alert-badge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="signals" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+          Buy / Sell &amp; SL
+          <span class="nav-badge" id="signals-count">0</span>
+        </button>
+        <button class="nav-tab" data-tab="ipo" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"></path><path d="M5 20V8l7-5 7 5v12"></path><path d="M9 20v-6h6v6"></path></svg>
+          IPO Analyzer
+        </button>
+        <button class="nav-tab" data-tab="paper" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path></svg>
+          Paper &amp; Broker API
+          <span class="nav-badge nav-badge-subtle" id="open-pos-count">0</span>
+        </button>
+
+        <div class="nav-disclaimer" id="nav-disclaimer">
+          <span>Simulated / Mock data · Connect Angel One in Paper &amp; Broker API</span>
+        </div>
+      </nav>
+
+      <!-- Main Workspace -->
+      <main class="main-content">
+        <!-- TAB 1: Overview -->
+        <section id="tab-overview" class="tab-panel active">
+          <div class="kpi-grid" id="overview-kpis"></div>
+
+          <div class="overview-grid">
+            <div class="card chart-card">
+              <div class="card-header">
+                <div>
+                  <div class="card-title-row">
+                    <h2 class="card-title" id="chart-symbol-title">NIFTY 50</h2>
+                    <span class="card-price mono" id="chart-symbol-price">--</span>
+                    <span class="change-chip mono" id="chart-symbol-change">--</span>
+                    <span class="badge badge-warn" id="chart-source-badge">DEMO CANDLES</span>
+                    <span class="badge badge-muted" id="market-session-badge">NSE IST</span>
+                  </div>
+                  <div class="card-subtitle" id="chart-symbol-meta">Indian Market OHLC Candlestick Chart · IST</div>
+                </div>
+                <div class="chart-controls">
+                  <select id="chart-symbol-select" class="select-sm"></select>
+                  <div class="seg-group" id="tf-group" role="group" aria-label="Timeframe">
+                    <button class="seg-btn" data-tf="1m">1m</button>
+                    <button class="seg-btn active" data-tf="5m">5m</button>
+                    <button class="seg-btn" data-tf="15m">15m</button>
+                    <button class="seg-btn" data-tf="1D">1D</button>
+                  </div>
+                  <div class="seg-group" id="chart-type-group" role="group" aria-label="Chart Type">
+                    <button class="seg-btn active" data-ctype="candles">Candles</button>
+                    <button class="seg-btn" data-ctype="line">Line</button>
+                    <button class="seg-btn" data-ctype="tradingview">TradingView</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chart-subbar">
+                <div class="quick-syms" id="quick-chart-syms">
+                  <button class="qsym active" data-qsym="NIFTY 50">NIFTY 50</button>
+                  <button class="qsym" data-qsym="BANKNIFTY">BANKNIFTY</button>
+                  <button class="qsym" data-qsym="FINNIFTY">FINNIFTY</button>
+                  <button class="qsym" data-qsym="SENSEX">SENSEX</button>
+                  <button class="qsym" data-qsym="RELIANCE">RELIANCE</button>
+                  <button class="qsym" data-qsym="HDFCBANK">HDFCBANK</button>
+                  <button class="qsym" data-qsym="TCS">TCS</button>
+                </div>
+                <div class="ind-toggles" id="local-ind-toggles">
+                  <button class="ind-chip active" id="tog-vwap"><i class="swatch sw-vwap"></i>VWAP</button>
+                  <button class="ind-chip active" id="tog-ema"><i class="swatch sw-ema"></i>EMA 9/20</button>
+                  <button class="ind-chip" id="tog-pivots">Pivots (P/R1/S1)</button>
+                  <button class="ind-chip active" id="tog-vol">Volume</button>
+                </div>
+              </div>
+
+              <div id="ohlc-strip" class="ohlc-strip"></div>
+              <div id="intraday-chart" class="chart-container chart-container-lg"></div>
+              <div id="tv-chart-wrap" class="chart-container chart-container-lg" style="display:none;height:430px;"></div>
+            </div>
+
+            <div class="card sector-card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Sector Performance</h2>
+                  <div class="card-subtitle">Live weighted change across NSE indices</div>
+                </div>
+              </div>
+              <div id="sector-bars" class="sector-bars"></div>
+              <div class="breadth-box" id="breadth-box"></div>
+            </div>
+          </div>
+
+          <div class="movers-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title text-up">Top Gainers (Shares Up)</h2>
+                  <div class="card-subtitle">Momentum leaders · Click row to inspect chart</div>
+                </div>
+              </div>
+              <div class="table-wrap" id="gainers-table"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title text-down">Top Losers (Shares Down)</h2>
+                  <div class="card-subtitle">Weakest intraday setups · Click row to inspect chart</div>
+                </div>
+              </div>
+              <div class="table-wrap" id="losers-table"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: Call/Put & Best Performing Stocks Action Center -->
+        <section id="tab-picks" class="tab-panel">
+          <div class="timing-banner" id="ist-timing-banner"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Kab Call (CE) Lena Hai Aur Kab Put (PE) Lena Hai</h2>
+                <div class="card-subtitle">6-factor live checklist (VWAP · EMA 9/20 · RSI · Option PCR · Futures OI · Support/Resistance room)</div>
+              </div>
+              <button class="btn btn-sm btn-ghost" id="btn-jump-fno">Open Full Option Chain →</button>
+            </div>
+            <div class="table-wrap" id="ce-pe-decision-table"></div>
+          </div>
+
+          <div class="movers-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title text-up">Kaun Sa Share Accha Perform Karega (Top Bullish)</h2>
+                  <div class="card-subtitle">Real NSE live data · Ranked by multi-factor score (0–100)</div>
+                </div>
+              </div>
+              <div class="picks-list" id="top-bullish-picks"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title text-down">Weak / Avoid Stocks (Bearish Watch)</h2>
+                  <div class="card-subtitle">Trading below VWAP, weak RSI &amp; sector drag</div>
+                </div>
+              </div>
+              <div class="picks-list" id="top-bearish-picks"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: F&O Analyzer -->
+        <section id="tab-fno" class="tab-panel">
+          <!-- Call / Put Decision & Notification Hub -->
+          <div class="card fo-hub-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live Call (CE) / Put (PE) Analyzer &amp; Notifications</h2>
+                <div class="card-subtitle">6-factor confluence check (VWAP · EMA 9/20 · RSI · PCR · Futures OI · Support/Resistance room) — notifies automatically when a strong CE or PE setup triggers</div>
+              </div>
+              <div class="toolbar-group">
+                <button class="btn btn-sm btn-primary" id="btn-enable-notifs">Enable Browser Alerts</button>
+                <label class="toggle-chip" title="Play sound chime on new Call/Put alert">
+                  <input type="checkbox" id="chk-sound-alert" checked />
+                  <span>Sound</span>
+                </label>
+                <button class="btn btn-sm btn-ghost" id="btn-test-fo-alert">Test Alert</button>
+              </div>
+            </div>
+            <div class="fo-calls-grid" id="fo-calls-grid"></div>
+            <div class="fo-history-wrap" id="fo-history-wrap"></div>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="toolbar-group">
+              <label for="fno-symbol-select" class="field-label">Underlying</label>
+              <select id="fno-symbol-select" class="select-md"></select>
+              <span class="pill-muted" id="fno-expiry-pill">Expiry: --</span>
+              <span class="pill-muted" id="fno-lot-pill">Lot: --</span>
+            </div>
+            <div class="toolbar-group">
+              <span class="field-hint">Live option pricing uses simplified Black-Scholes &amp; mock OI until broker WS is wired.</span>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="fno-kpis"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Open Interest (OI) Distribution by Strike</h2>
+                <div class="card-subtitle" id="oi-chart-subtitle">Highest Put OI = Support · Highest Call OI = Resistance</div>
+              </div>
+              <div class="legend-inline">
+                <span class="legend-item"><i class="swatch sw-call"></i>Call OI (Resistance)</span>
+                <span class="legend-item"><i class="swatch sw-put"></i>Put OI (Support)</span>
+              </div>
+            </div>
+            <div id="oi-chart" class="chart-container chart-container-sm"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Live Option Chain</h2>
+                <div class="card-subtitle">ATM strike highlighted · Click CE or PE buy icon to paper trade</div>
+              </div>
+            </div>
+            <div class="table-wrap" id="option-chain-table"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Futures OI Buildup Screener</h2>
+                <div class="card-subtitle">Price vs Open Interest matrix sorted by largest OI shift</div>
+              </div>
+            </div>
+            <div class="table-wrap" id="futures-table"></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Buy / Sell / SL Signals -->
+        <section id="tab-signals" class="tab-panel">
+          <div class="card risk-bar">
+            <div class="risk-bar-left">
+              <div>
+                <h2 class="card-title">Risk Manager &amp; Position Sizer</h2>
+                <div class="card-subtitle">Auto-calculates suggested quantity for every Buy / Sell / Stop-Loss setup</div>
+              </div>
+            </div>
+            <div class="risk-bar-controls">
+              <div class="input-group">
+                <label for="risk-capital">Capital (₹)</label>
+                <input id="risk-capital" type="number" min="10000" step="10000" value="500000" class="input-sm mono" />
+              </div>
+              <div class="input-group">
+                <label for="risk-pct">Risk / Trade (%)</label>
+                <input id="risk-pct" type="number" min="0.25" max="10" step="0.25" value="1.5" class="input-sm mono" />
+              </div>
+              <div class="risk-amt-box">
+                <span class="field-label">Max Risk</span>
+                <span class="mono text-warn" id="risk-amt-display">₹7,500</span>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-apply-risk">Apply</button>
+            </div>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="filter-pills" id="signal-segment-filters">
+              <button class="pill active" data-segment="ALL">All Segments</button>
+              <button class="pill" data-segment="OPTIONS">Options</button>
+              <button class="pill" data-segment="FUTURES">Futures</button>
+              <button class="pill" data-segment="EQUITY">Equity</button>
+            </div>
+            <div class="filter-pills" id="signal-action-filters">
+              <button class="pill active" data-action="ALL">All Actions</button>
+              <button class="pill" data-action="BUY">BUY</button>
+              <button class="pill" data-action="SELL">SELL</button>
+            </div>
+          </div>
+
+          <div class="signals-grid" id="signals-grid"></div>
+        </section>
+
+        <!-- TAB 4: IPO Analyzer (Live Mainboard & SME Separated) -->
+        <section id="tab-ipo" class="tab-panel">
+          <div class="kpi-grid" id="ipo-summary-kpis"></div>
+
+          <div class="toolbar-row">
+            <div class="filter-pills" id="ipo-board-filters">
+              <button class="pill active" data-board="MAINBOARD">Mainboard IPOs</button>
+              <button class="pill" data-board="SME">SME IPOs</button>
+              <button class="pill" data-board="COMING_SOON">Coming Soon</button>
+            </div>
+            <div class="filter-pills" id="ipo-status-filters">
+              <button class="pill active" data-status="ALL">All Status</button>
+              <button class="pill" data-status="OPEN">Open Now</button>
+              <button class="pill" data-status="UPCOMING">Upcoming</button>
+              <button class="pill" data-status="CLOSED">Closed</button>
+              <button class="pill" data-status="LISTED">Listed</button>
+            </div>
+            <div class="toolbar-group">
+              <span class="badge badge-up" id="ipo-live-badge">LIVE IPO DATA</span>
+              <button class="btn btn-sm btn-ghost" id="btn-refresh-ipo">Refresh</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="ipo-section-title">Mainboard IPOs</h2>
+                <div class="card-subtitle" id="ipo-section-subtitle">Standard NSE/BSE Mainboard issues — retail lot typically ~₹14,000–₹15,000</div>
+              </div>
+              <span class="field-hint" id="ipo-attribution">Data: <a href="https://theipolist.in" target="_blank" rel="noreferrer" style="color:#60a5fa;">The IPO List (theipolist.in)</a> · GMP sample: <a href="https://gmptoday.in" target="_blank" rel="noreferrer" style="color:#60a5fa;">gmptoday.in</a></span>
+            </div>
+            <div class="ipo-grid" id="ipo-grid"></div>
+          </div>
+        </section>
+
+        <!-- TAB 5: Paper Trading & Broker API -->
+        <section id="tab-paper" class="tab-panel">
+          <div class="kpi-grid" id="paper-kpis"></div>
+
+          <div class="paper-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Open Paper Positions</h2>
+                  <div class="card-subtitle">Live MTM P&amp;L · Auto-exits when Stop Loss or Target hits</div>
+                </div>
+                <button class="btn btn-sm btn-ghost-danger" id="btn-reset-paper">Reset Account</button>
+              </div>
+              <div class="table-wrap" id="open-positions-table"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Live Alert Log</h2>
+                  <div class="card-subtitle">Entries, Stop-Loss hits, Targets &amp; system events</div>
+                </div>
+              </div>
+              <div class="alerts-feed" id="alerts-feed"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Closed Trade History</h2>
+                <div class="card-subtitle">Completed paper trades with realized P&amp;L</div>
+              </div>
+            </div>
+            <div class="table-wrap" id="closed-trades-table"></div>
+          </div>
+
+          <div class="card angel-card" id="angelone-config-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Angel One SmartAPI — Live Market Setup</h2>
+                <div class="card-subtitle">Enter your SmartAPI keys to switch from mock data to real live NSE, BSE, Futures &amp; Options quotes (saved safely to <code>data/broker-config.json</code> on server)</div>
+              </div>
+              <span class="badge badge-warn" id="angel-status-badge">Not Connected</span>
+            </div>
+            <div id="angel-error-box" class="angel-error hidden"></div>
+            <form id="angelone-form" class="angel-form">
+              <div class="input-group">
+                <label for="angel-api-key">API Key (X-PrivateKey)</label>
+                <input id="angel-api-key" type="password" class="input-sm mono angel-input" placeholder="From smartapi.angelone.in" autocomplete="off" />
+              </div>
+              <div class="input-group">
+                <label for="angel-client-code">Client Code</label>
+                <input id="angel-client-code" type="text" class="input-sm mono angel-input" placeholder="e.g. A123456" autocomplete="off" />
+              </div>
+              <div class="input-group">
+                <label for="angel-mpin">Trading MPIN</label>
+                <input id="angel-mpin" type="password" class="input-sm mono angel-input" placeholder="4-digit MPIN" autocomplete="off" />
+              </div>
+              <div class="input-group">
+                <label for="angel-totp">TOTP Secret (Base32)</label>
+                <input id="angel-totp" type="password" class="input-sm mono angel-input" placeholder="QR setup secret key" autocomplete="off" />
+              </div>
+              <div class="angel-form-actions">
+                <button type="submit" class="btn btn-primary" id="btn-connect-angel">Test &amp; Connect Angel One Live</button>
+                <button type="button" class="btn btn-ghost" id="btn-switch-mock">Use Mock Feed</button>
+                <a class="btn btn-ghost" href="https://smartapi.angelbroking.com/docs" target="_blank" rel="noreferrer">SmartAPI Portal</a>
+              </div>
+            </form>
+            <div class="field-hint" style="margin-top:8px;">
+              Note: Outside NSE market hours (Mon–Fri, 09:15–15:30 IST), Angel One returns the latest official closing quotes and OI. Leave password fields blank if already saved to keep existing values.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Broker API &amp; Data Feed Adapters</h2>
+                <div class="card-subtitle">Plug in one broker API via <code>.env</code> when ready — zero UI changes needed</div>
+              </div>
+              <span class="badge badge-info" id="telegram-status-badge">Telegram: Optional (Phase 2)</span>
+            </div>
+            <div class="providers-grid" id="providers-grid"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- IPO Detail Modal -->
+    <div id="ipo-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ipo-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h3 id="ipo-modal-title" class="card-title">IPO Details</h3>
+            <div id="ipo-modal-subtitle" class="card-subtitle"></div>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="btn-close-modal" aria-label="Close modal">Close</button>
+        </div>
+        <div id="ipo-modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

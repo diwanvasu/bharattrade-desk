@@ -1,0 +1,1000 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { INDICES, SECTORS, STOCKS, OPTION_CHAIN_SYMBOLS } from '../marketUniverse.js';
+
+const ANGEL_BASE = 'https://apiconnect.angelone.in';
+const SCRIP_MASTER_URL = 'https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json';
+const SCRIP_CACHE_FILE = path.resolve(process.cwd(), 'data', 'angel_scrip_master.json');
+const MAX_CACHE_AGE_MS = 18 * 60 * 60 * 1000; // 18 hours
+
+// Known current Angel One SmartAPI index symbol tokens (fallback if scrip master lookup misses)
+const DEFAULT_INDEX_TOKENS = {
+  'NIFTY 50': { exchange: 'NSE', token: '99926000', tradingsymbol: 'Nifty 50' },
+  'BANKNIFTY': { exchange: 'NSE', token: '99926009', tradingsymbol: 'Nifty Bank' },
+  'FINNIFTY': { exchange: 'NSE', token: '99926037', tradingsymbol: 'Nifty Fin Service' },
+  'SENSEX': { exchange: 'BSE', token: '99919000', tradingsymbol: 'SENSEX' },
+  'INDIA VIX': { exchange: 'NSE', token: '99926017', tradingsymbol: 'India VIX' },
+};
+
+function round(val, digits = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  const f = Math.pow(10, digits);
+  return Math.round(n * f) / f;
+}
+
+function base32ToBuffer(base32) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = String(base32 || '')
+    .toUpperCase()
+    .replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  for (const ch of clean) {
+    const val = alphabet.indexOf(ch);
+    if (val === -1) continue;
+    bits += val.toString(2).padStart(5, '0');
+  }
+  const bytes = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) {
+    bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  }
+  return Buffer.from(bytes);
+}
+
+/**
+ * Pure Node.js RFC 6238 TOTP generator (6-digit, 30s period, HMAC-SHA1).
+ */
+export function generateTOTP(base32Secret, timeMs = Date.now()) {
+  const key = base32ToBuffer(base32Secret);
+  if (!key.length) throw new Error('Invalid ANGEL_TOTP_SECRET (must be Base32).');
+  const counter = Math.floor(timeMs / 1000 / 30);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(code % 1_000_000).padStart(6, '0');
+}
+
+function calcEMA(series, period) {
+  if (!series.length) return 0;
+  const k = 2 / (period + 1);
+  let ema = series[0];
+  for (let i = 1; i < series.length; i++) ema = series[i] * k + ema * (1 - k);
+  return round(ema);
+}
+
+function calcRSI(closes, period = 14) {
+  if (closes.length < period + 1) return 50;
+  let gains = 0;
+  let losses = 0;
+  for (let i = closes.length - period; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff >= 0) gains += diff;
+    else losses -= diff;
+  }
+  if (losses === 0) return 99;
+  return round(100 - 100 / (1 + gains / losses), 1);
+}
+
+function classifyBuildup(priceChangePct, oiChangePct) {
+  if (priceChangePct >= 0 && oiChangePct >= 0) return 'Long Buildup';
+  if (priceChangePct < 0 && oiChangePct >= 0) return 'Short Buildup';
+  if (priceChangePct >= 0 && oiChangePct < 0) return 'Short Covering';
+  return 'Long Unwinding';
+}
+
+function parseExpiryDate(expiryStr) {
+  // Angel One format examples: "26DEC2026" or "31DEC2026"
+  if (!expiryStr) return null;
+  const m = /^(\d{2})([A-Z]{3})(\d{4})$/i.exec(String(expiryStr).trim());
+  if (!m) return null;
+  const months = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+  const mon = months[m[2].toUpperCase()];
+  if (mon === undefined) return null;
+  return new Date(Number(m[3]), mon, Number(m[1]), 15, 30, 0);
+}
+
+function formatTimeLabel(date = new Date()) {
+  return date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+function chunk(arr, size = 45) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+export class AngelOneEngine {
+  constructor() {
+    this.jwtToken = null;
+    this.refreshToken = null;
+    this.connected = false;
+    this.lastError = null;
+    this.lastUpdated = 0;
+    this.tickCount = 0;
+    this.loginInFlight = null;
+
+    this.scripLoaded = false;
+    this.eqTokens = new Map(); // symbol -> { token, tradingsymbol }
+    this.idxTokens = new Map(Object.entries(DEFAULT_INDEX_TOKENS));
+    this.futTokens = new Map(); // underlying -> { token, tradingsymbol, expiry, lotSize }
+    this.optMeta = new Map(); // underlying -> { expiry, lotSize, strikes: Map<strike, { CE, PE }> }
+
+    this.indices = new Map();
+    this.stocks = new Map();
+    this.sectors = SECTORS.map((s) => ({ name: s.name, changePct: 0 }));
+    this.candles = new Map();
+    this.optionChains = new Map();
+    this.baselineFutOI = new Map();
+    this.baselineOptOI = new Map();
+    this.histCache = new Map(); // `${symbol}|${tf}` -> { fetchedAt, candles }
+
+    this._initEmptyState();
+  }
+
+  _initEmptyState() {
+    for (const idx of INDICES) {
+      this.indices.set(idx.symbol, {
+        ...idx,
+        prevClose: idx.basePrice,
+        open: idx.basePrice,
+        ltp: 0,
+        high: 0,
+        low: 0,
+        change: 0,
+        changePct: 0,
+        vwap: 0,
+        ema9: 0,
+        ema20: 0,
+        rsi: 50,
+        atr: 0,
+        futPrice: null,
+        futOI: 0,
+        futOIChangePct: 0,
+        buildup: 'Long Buildup',
+        volume: 0,
+        avgVol: 1000000,
+      });
+      this.candles.set(idx.symbol, []);
+    }
+    for (const stk of STOCKS) {
+      this.stocks.set(stk.symbol, {
+        ...stk,
+        prevClose: stk.basePrice,
+        open: stk.basePrice,
+        ltp: 0,
+        high: 0,
+        low: 0,
+        change: 0,
+        changePct: 0,
+        vwap: 0,
+        ema9: 0,
+        ema20: 0,
+        rsi: 50,
+        atr: 0,
+        volume: 0,
+        volRatio: 1,
+        futPrice: 0,
+        futOI: 0,
+        futOIChangePct: 0,
+        buildup: 'Long Buildup',
+        trend: 'Neutral',
+      });
+      this.candles.set(stk.symbol, []);
+    }
+  }
+
+  _detectLocalIp() {
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces)) {
+      for (const i of list || []) {
+        if (i.family === 'IPv4' && !i.internal) return i.address;
+      }
+    }
+    return '192.168.1.1';
+  }
+
+  async _resolvePublicIp() {
+    if (process.env.ANGEL_PUBLIC_IP && process.env.ANGEL_PUBLIC_IP !== '127.0.0.1') {
+      return process.env.ANGEL_PUBLIC_IP.trim();
+    }
+    if (this._cachedPublicIp) return this._cachedPublicIp;
+    try {
+      const r = await fetch('https://api.ipify.org', { signal: AbortSignal.timeout(5000) });
+      const ip = (await r.text()).trim();
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+        this._cachedPublicIp = ip;
+        return ip;
+      }
+    } catch {
+      // fallback
+    }
+    return this._detectLocalIp();
+  }
+
+  _getCreds(override = null) {
+    const apiKey = (override?.apiKey ?? process.env.ANGEL_API_KEY ?? '').trim();
+    const clientCode = (override?.clientCode ?? process.env.ANGEL_CLIENT_CODE ?? '').trim();
+    const mpin = (override?.mpin ?? process.env.ANGEL_MPIN ?? '').trim();
+    const totpSecret = (override?.totpSecret ?? process.env.ANGEL_TOTP_SECRET ?? '').trim();
+    const envLocal = (override?.localIp ?? process.env.ANGEL_LOCAL_IP ?? '').trim();
+    const localIp = envLocal && envLocal !== '127.0.0.1' ? envLocal : this._detectLocalIp();
+    const envPub = (override?.publicIp ?? process.env.ANGEL_PUBLIC_IP ?? '').trim();
+    const publicIp = envPub && envPub !== '127.0.0.1' ? envPub : this._cachedPublicIp || localIp;
+    const envMac = (override?.mac ?? process.env.ANGEL_MAC_ADDRESS ?? '').trim();
+    const mac = envMac && envMac !== '00:00:00:00:00:00' ? envMac : 'fe:ed:fa:ce:10:01';
+    return { apiKey, clientCode, mpin, totpSecret, localIp, publicIp, mac };
+  }
+
+  _baseHeaders(creds, withAuth = false) {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'X-UserType': 'USER',
+      'X-SourceID': 'WEB',
+      'X-ClientLocalIP': creds.localIp,
+      'X-ClientPublicIP': creds.publicIp,
+      'X-MACAddress': creds.mac,
+      'X-PrivateKey': creds.apiKey,
+    };
+    if (withAuth && this.jwtToken) {
+      headers.Authorization = `Bearer ${this.jwtToken}`;
+    }
+    return headers;
+  }
+
+  isConfigured() {
+    const c = this._getCreds();
+    return Boolean(c.apiKey && c.clientCode && c.mpin && c.totpSecret);
+  }
+
+  async login(overrideCreds = null) {
+    if (this.loginInFlight && !overrideCreds) return this.loginInFlight;
+
+    const task = (async () => {
+      await this._resolvePublicIp();
+      const creds = this._getCreds(overrideCreds);
+      const missing = [];
+      if (!creds.apiKey) missing.push('ANGEL_API_KEY');
+      if (!creds.clientCode) missing.push('ANGEL_CLIENT_CODE');
+      if (!creds.mpin) missing.push('ANGEL_MPIN');
+      if (!creds.totpSecret) missing.push('ANGEL_TOTP_SECRET');
+      if (missing.length) {
+        const msg = `Missing Angel One credentials: ${missing.join(', ')}`;
+        this.lastError = msg;
+        this.connected = false;
+        throw new Error(msg);
+      }
+
+      const totp = generateTOTP(creds.totpSecret);
+      const res = await fetch(`${ANGEL_BASE}/rest/auth/angelbroking/user/v1/loginByPassword`, {
+        method: 'POST',
+        headers: this._baseHeaders(creds, false),
+        body: JSON.stringify({
+          clientcode: creds.clientCode,
+          password: creds.mpin,
+          totp,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
+      if (!res.ok || !data?.status || !data?.data?.jwtToken) {
+        const snippet = rawText ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+        const errMsg = data?.message || data?.errorcode || data?.errorCode || `HTTP ${res.status} ${snippet || 'login failed'}`;
+        this.lastError = `Angel One login failed: ${errMsg}`;
+        this.connected = false;
+        throw new Error(this.lastError);
+      }
+
+      if (!overrideCreds || overrideCreds._persistSession) {
+        this.jwtToken = data.data.jwtToken;
+        this.refreshToken = data.data.refreshToken || null;
+        this.connected = true;
+        this.lastError = null;
+      }
+
+      return {
+        ok: true,
+        clientCode: creds.clientCode,
+        name: data.data.name || creds.clientCode,
+        message: `Connected to Angel One SmartAPI (${creds.clientCode}).`,
+      };
+    })();
+
+    if (!overrideCreds) {
+      this.loginInFlight = task.finally(() => {
+        this.loginInFlight = null;
+      });
+    }
+    return task;
+  }
+
+  async ensureScripMaster() {
+    if (this.scripLoaded) return;
+
+    let rawList = null;
+    try {
+      const dir = path.dirname(SCRIP_CACHE_FILE);
+      fs.mkdirSync(dir, { recursive: true });
+      if (fs.existsSync(SCRIP_CACHE_FILE)) {
+        const stat = fs.statSync(SCRIP_CACHE_FILE);
+        if (Date.now() - stat.mtimeMs < MAX_CACHE_AGE_MS) {
+          rawList = JSON.parse(fs.readFileSync(SCRIP_CACHE_FILE, 'utf8'));
+        }
+      }
+    } catch {
+      rawList = null;
+    }
+
+    if (!Array.isArray(rawList)) {
+      const res = await fetch(SCRIP_MASTER_URL, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) throw new Error(`Failed to fetch Angel One Scrip Master (HTTP ${res.status})`);
+      rawList = await res.json();
+      try {
+        fs.mkdirSync(path.dirname(SCRIP_CACHE_FILE), { recursive: true });
+        fs.writeFileSync(SCRIP_CACHE_FILE, JSON.stringify(rawList));
+      } catch {
+        // non-fatal cache write failure
+      }
+    }
+
+    const wantedStocks = new Set(STOCKS.map((s) => s.symbol));
+    const wantedFno = new Set(OPTION_CHAIN_SYMBOLS.map((c) => c.key));
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+
+    const futCandidates = new Map();
+    const optCandidates = new Map();
+
+    for (const item of rawList) {
+      const exch = item.exch_seg;
+      const sym = String(item.symbol || '');
+      const name = String(item.name || '').toUpperCase();
+      const inst = String(item.instrumenttype || '');
+
+      // Equities (-EQ on NSE)
+      if (exch === 'NSE' && sym.endsWith('-EQ')) {
+        const base = sym.slice(0, -3).toUpperCase();
+        if (wantedStocks.has(base)) {
+          this.eqTokens.set(base, { token: String(item.token), tradingsymbol: sym });
+        }
+      }
+
+      // Futures (nearest non-expired)
+      if (exch === 'NFO' && (inst === 'FUTIDX' || inst === 'FUTSTK')) {
+        if (wantedFno.has(name) || wantedStocks.has(name)) {
+          const expDate = parseExpiryDate(item.expiry);
+          if (expDate && expDate >= now) {
+            const list = futCandidates.get(name) || [];
+            list.push({
+              token: String(item.token),
+              tradingsymbol: sym,
+              expiry: item.expiry,
+              expDate,
+              lotSize: Number(item.lotsize) || 1,
+            });
+            futCandidates.set(name, list);
+          }
+        }
+      }
+
+      // Options (nearest non-expired for supported OPTION_CHAIN_SYMBOLS)
+      if (exch === 'NFO' && (inst === 'OPTIDX' || inst === 'OPTSTK') && wantedFno.has(name)) {
+        const expDate = parseExpiryDate(item.expiry);
+        if (expDate && expDate >= now) {
+          const rawStrike = Number(item.strike);
+          // Angel One scrip master stores strikes multiplied by 100
+          const strike = round(rawStrike / 100, 2);
+          const optType = sym.endsWith('CE') ? 'CE' : sym.endsWith('PE') ? 'PE' : null;
+          if (!optType || !Number.isFinite(strike)) continue;
+          const key = `${name}|${item.expiry}`;
+          if (!optCandidates.has(key)) {
+            optCandidates.set(key, {
+              name,
+              expiry: item.expiry,
+              expDate,
+              lotSize: Number(item.lotsize) || 1,
+              strikes: new Map(),
+            });
+          }
+          const bucket = optCandidates.get(key);
+          const sEntry = bucket.strikes.get(strike) || {};
+          sEntry[optType] = { token: String(item.token), tradingsymbol: sym };
+          bucket.strikes.set(strike, sEntry);
+        }
+      }
+    }
+
+    // Pick nearest expiry futures
+    for (const [name, list] of futCandidates.entries()) {
+      list.sort((a, b) => a.expDate - b.expDate);
+      this.futTokens.set(name, list[0]);
+    }
+
+    // Pick nearest expiry option chain per symbol
+    const nearestOptBySym = new Map();
+    for (const bucket of optCandidates.values()) {
+      const existing = nearestOptBySym.get(bucket.name);
+      if (!existing || bucket.expDate < existing.expDate) {
+        nearestOptBySym.set(bucket.name, bucket);
+      }
+    }
+    this.optMeta = nearestOptBySym;
+    this.scripLoaded = true;
+  }
+
+  async _fetchQuotes(exchangeTokens, retry = true) {
+    if (!this.jwtToken) await this.login();
+    const creds = this._getCreds();
+
+    const cleanTokens = {};
+    for (const [ex, list] of Object.entries(exchangeTokens)) {
+      if (list && list.length) cleanTokens[ex] = [...new Set(list.map(String))];
+    }
+    if (!Object.keys(cleanTokens).length) return [];
+
+    const results = [];
+    // Angel One allows up to 50 tokens per request across exchanges
+    const flat = [];
+    for (const [ex, tokens] of Object.entries(cleanTokens)) {
+      for (const tok of tokens) flat.push({ ex, tok });
+    }
+
+    for (const part of chunk(flat, 45)) {
+      const bodyMap = {};
+      for (const { ex, tok } of part) {
+        if (!bodyMap[ex]) bodyMap[ex] = [];
+        bodyMap[ex].push(tok);
+      }
+      const res = await fetch(`${ANGEL_BASE}/rest/secure/angelbroking/market/v1/quote/`, {
+        method: 'POST',
+        headers: this._baseHeaders(creds, true),
+        body: JSON.stringify({ mode: 'FULL', exchangeTokens: bodyMap }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => ({}));
+      const errCode = String(data?.errorcode || '');
+      if ((res.status === 401 || errCode === 'AG8001' || errCode === 'AB1010') && retry) {
+        this.jwtToken = null;
+        await this.login();
+        return this._fetchQuotes(exchangeTokens, false);
+      }
+      if (!res.ok || !data?.status) {
+        throw new Error(data?.message || `Quote API HTTP ${res.status}`);
+      }
+      if (Array.isArray(data?.data?.fetched)) {
+        results.push(...data.data.fetched);
+      }
+    }
+    return results;
+  }
+
+  _appendCandle(symbol, price, vwap, volume, ts) {
+    const series = this.candles.get(symbol);
+    if (!series) return;
+    const label = formatTimeLabel(ts);
+    const prev = series.length ? series[series.length - 1] : null;
+    const open = round(prev ? prev.close : price);
+    const close = round(price);
+    series.push({
+      t: ts.getTime(),
+      time: label,
+      open,
+      high: round(Math.max(open, close)),
+      low: round(Math.min(open, close)),
+      close,
+      price: close,
+      vwap: round(vwap || close),
+      volume: Number(volume) || 0,
+      ema9: close,
+      ema20: close,
+    });
+    if (series.length > 160) series.shift();
+    const closes = series.map((p) => p.close);
+    const ema9 = calcEMA(closes, 9);
+    const ema20 = calcEMA(closes, 20);
+    series[series.length - 1].ema9 = ema9;
+    series[series.length - 1].ema20 = ema20;
+    const rsi = calcRSI(closes, 14);
+    return { ema9, ema20, rsi };
+  }
+
+  /**
+   * Fetches real Angel One historical OHLCV candles via /historical/v1/getCandleData
+   * for timeframes: 1m | 5m | 15m | 1D.
+   */
+  async getHistoricalCandles(symbol = 'NIFTY 50', tf = '5m') {
+    await this.ensureScripMaster();
+    if (!this.jwtToken) await this.login();
+    const creds = this._getCreds();
+
+    const normTf = String(tf || '5m').toUpperCase();
+    const intervalMap = {
+      '1M': { interval: 'ONE_MINUTE', daysBack: 1, ttl: 20_000 },
+      '5M': { interval: 'FIVE_MINUTE', daysBack: 3, ttl: 30_000 },
+      '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 60_000 },
+      '1D': { interval: 'ONE_DAY', daysBack: 120, ttl: 300_000 },
+    };
+    const cfg = intervalMap[normTf] || intervalMap['5M'];
+    const cacheKey = `${symbol}|${normTf}`;
+    const cached = this.histCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < cfg.ttl) {
+      return cached.candles;
+    }
+
+    const idxInfo = this.idxTokens.get(symbol);
+    const eqInfo = this.eqTokens.get(symbol);
+    const exchange = idxInfo ? idxInfo.exchange : 'NSE';
+    const symboltoken = idxInfo ? idxInfo.token : eqInfo?.token;
+    if (!symboltoken) return this.getCandles(symbol);
+
+    const fmtDate = (d) => {
+      const p = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(d);
+      const m = {};
+      for (const x of p) m[x.type] = x.value;
+      return `${m.year}-${m.month}-${m.day} ${m.hour}:${m.minute}`;
+    };
+
+    const now = new Date();
+    const from = new Date(now.getTime() - cfg.daysBack * 24 * 60 * 60 * 1000);
+
+    const res = await fetch(`${ANGEL_BASE}/rest/secure/angelbroking/historical/v1/getCandleData`, {
+      method: 'POST',
+      headers: this._baseHeaders(creds, true),
+      body: JSON.stringify({
+        exchange,
+        symboltoken,
+        interval: cfg.interval,
+        fromdate: fmtDate(from),
+        todate: fmtDate(now),
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.status || !Array.isArray(data?.data) || !data.data.length) {
+      return this.getCandles(symbol);
+    }
+
+    // Parse [timestamp, open, high, low, close, volume]
+    let cumPV = 0;
+    let cumV = 0;
+    const raw = data.data.slice(-90);
+    const closes = [];
+    const out = raw.map((row) => {
+      const ts = new Date(row[0]);
+      const open = round(row[1]);
+      const high = round(row[2]);
+      const low = round(row[3]);
+      const close = round(row[4]);
+      const volume = Number(row[5]) || 0;
+      const typ = (high + low + close) / 3;
+      const effVol = Math.max(volume, 1);
+      cumPV += typ * effVol;
+      cumV += effVol;
+      closes.push(close);
+      const timeLabel = normTf === '1D'
+        ? ts.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })
+        : ts.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
+      return {
+        t: ts.getTime(),
+        time: timeLabel,
+        open,
+        high,
+        low,
+        close,
+        price: close,
+        vwap: round(cumPV / cumV),
+        ema9: calcEMA(closes, 9),
+        ema20: calcEMA(closes, 20),
+        volume,
+      };
+    });
+
+    this.histCache.set(cacheKey, { fetchedAt: Date.now(), candles: out });
+    return out;
+  }
+
+  async poll() {
+    try {
+      await this.ensureScripMaster();
+      if (!this.jwtToken) await this.login();
+
+      const nseTokens = [];
+      const bseTokens = [];
+      const nfoTokens = [];
+      const tokenToTarget = new Map();
+
+      for (const [sym, info] of this.idxTokens.entries()) {
+        if (info.exchange === 'BSE') bseTokens.push(info.token);
+        else nseTokens.push(info.token);
+        tokenToTarget.set(`${info.exchange}:${info.token}`, { kind: 'INDEX', symbol: sym });
+      }
+      for (const [sym, info] of this.eqTokens.entries()) {
+        nseTokens.push(info.token);
+        tokenToTarget.set(`NSE:${info.token}`, { kind: 'STOCK', symbol: sym });
+      }
+      for (const [sym, info] of this.futTokens.entries()) {
+        nfoTokens.push(info.token);
+        tokenToTarget.set(`NFO:${info.token}`, { kind: 'FUT', symbol: sym });
+      }
+
+      const fetched = await this._fetchQuotes({ NSE: nseTokens, BSE: bseTokens, NFO: nfoTokens });
+      const now = new Date();
+      this.tickCount += 1;
+
+      for (const q of fetched) {
+        const key = `${q.exchange}:${q.symbolToken}`;
+        const target = tokenToTarget.get(key);
+        if (!target) continue;
+
+        const ltp = round(q.ltp);
+        const close = round(q.close || ltp);
+        const change = round(q.netChange ?? ltp - close);
+        const changePct = round(q.percentChange ?? (close ? ((ltp - close) / close) * 100 : 0), 2);
+        const vwap = round(q.avgPrice || ltp);
+        const high = round(q.high || ltp);
+        const low = round(q.low || ltp);
+        const open = round(q.open || ltp);
+        const vol = Number(q.tradeVolume) || 0;
+
+        if (target.kind === 'INDEX') {
+          const idx = this.indices.get(target.symbol);
+          if (!idx) continue;
+          const prevVol = idx.volume || vol;
+          idx.ltp = ltp;
+          idx.open = open;
+          idx.high = high;
+          idx.low = low;
+          idx.prevClose = close;
+          idx.change = change;
+          idx.changePct = changePct;
+          idx.vwap = vwap;
+          idx.volume = vol;
+          const ind = this._appendCandle(idx.symbol, ltp, vwap, Math.max(0, vol - prevVol), now);
+          if (ind) {
+            idx.ema9 = ind.ema9;
+            idx.ema20 = ind.ema20;
+            idx.rsi = ind.rsi;
+          }
+          idx.atr = round(Math.max(ltp * 0.004, (high - low) / 2.2));
+        } else if (target.kind === 'STOCK') {
+          const stk = this.stocks.get(target.symbol);
+          if (!stk) continue;
+          const prevVol = stk.volume || vol;
+          stk.ltp = ltp;
+          stk.open = open;
+          stk.high = high;
+          stk.low = low;
+          stk.prevClose = close;
+          stk.change = change;
+          stk.changePct = changePct;
+          stk.vwap = vwap;
+          stk.volume = vol;
+          stk.volRatio = stk.avgVol ? round(vol / Math.max(1, stk.avgVol * 0.5), 2) : 1;
+          const ind = this._appendCandle(stk.symbol, ltp, vwap, Math.max(0, vol - prevVol), now);
+          if (ind) {
+            stk.ema9 = ind.ema9;
+            stk.ema20 = ind.ema20;
+            stk.rsi = ind.rsi;
+          }
+          stk.atr = round(Math.max(ltp * 0.008, (high - low) / 2.2));
+          if (stk.ltp > stk.vwap && stk.ema9 >= stk.ema20 && stk.rsi >= 55) stk.trend = 'Strong Bull';
+          else if (stk.ltp > stk.vwap && stk.changePct >= 0) stk.trend = 'Bullish';
+          else if (stk.ltp < stk.vwap && stk.ema9 <= stk.ema20 && stk.rsi <= 45) stk.trend = 'Strong Bear';
+          else if (stk.ltp < stk.vwap && stk.changePct < 0) stk.trend = 'Bearish';
+          else stk.trend = 'Consolidation';
+        } else if (target.kind === 'FUT') {
+          const oi = Number(q.opnInterest) || 0;
+          if (!this.baselineFutOI.has(target.symbol) && oi > 0) {
+            this.baselineFutOI.set(target.symbol, oi);
+          }
+          const baseOI = this.baselineFutOI.get(target.symbol) || oi || 1;
+          const oiChgPct = oi > 0 ? round(((oi - baseOI) / baseOI) * 100, 2) : 0;
+
+          const idxObj = this.indices.get(target.symbol === 'NIFTY' ? 'NIFTY 50' : target.symbol);
+          if (idxObj) {
+            idxObj.futPrice = ltp;
+            idxObj.futOI = oi;
+            idxObj.futOIChangePct = oiChgPct;
+            idxObj.buildup = classifyBuildup(changePct, oiChgPct);
+          }
+          const stkObj = this.stocks.get(target.symbol);
+          if (stkObj) {
+            stkObj.futPrice = ltp;
+            stkObj.futOI = oi;
+            stkObj.futOIChangePct = oiChgPct;
+            stkObj.buildup = classifyBuildup(changePct, oiChgPct);
+          }
+        }
+      }
+
+      // Recompute sectors
+      const sectorBuckets = new Map();
+      for (const s of this.stocks.values()) {
+        if (!s.ltp) continue;
+        const secKey =
+          s.sector === 'Banking' ? 'NIFTY BANK'
+          : s.sector === 'IT' ? 'NIFTY IT'
+          : s.sector === 'Auto' ? 'NIFTY AUTO'
+          : s.sector === 'Pharma' ? 'NIFTY PHARMA'
+          : s.sector === 'Energy' ? 'NIFTY ENERGY'
+          : s.sector === 'FMCG' ? 'NIFTY FMCG'
+          : s.sector === 'Metal' ? 'NIFTY METAL'
+          : 'NIFTY REALTY';
+        if (!sectorBuckets.has(secKey)) sectorBuckets.set(secKey, []);
+        sectorBuckets.get(secKey).push(s.changePct);
+      }
+      this.sectors = SECTORS.map((sec) => {
+        const vals = sectorBuckets.get(sec.name);
+        if (vals?.length) return { name: sec.name, changePct: round(vals.reduce((a, b) => a + b, 0) / vals.length, 2) };
+        return { name: sec.name, changePct: 0 };
+      });
+
+      // Refresh NIFTY + BANKNIFTY option chains live on each poll (others fetched on demand)
+      await this.fetchOptionChain('NIFTY').catch(() => {});
+      if (this.tickCount % 2 === 1) {
+        await this.fetchOptionChain('BANKNIFTY').catch(() => {});
+      }
+
+      this.connected = true;
+      this.lastError = null;
+      this.lastUpdated = now.getTime();
+      return { ok: true };
+    } catch (err) {
+      this.connected = false;
+      this.lastError = err.message || 'Angel One polling error';
+      return { ok: false, error: this.lastError };
+    }
+  }
+
+  async fetchOptionChain(symbolKey = 'NIFTY') {
+    const key = symbolKey.toUpperCase();
+    const cfg = OPTION_CHAIN_SYMBOLS.find((c) => c.key === key);
+    if (!cfg) return null;
+    await this.ensureScripMaster();
+    const meta = this.optMeta.get(key);
+    const spotObj = this.indices.get(cfg.spotSymbol) || this.stocks.get(cfg.spotSymbol);
+    if (!meta || !spotObj || !spotObj.ltp) return this.optionChains.get(key) || null;
+
+    const spot = spotObj.ltp;
+    const allStrikes = Array.from(meta.strikes.keys()).sort((a, b) => a - b);
+    if (!allStrikes.length) return null;
+
+    // Pick closest ATM strike and take ±7 strikes around it
+    let atmIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < allStrikes.length; i++) {
+      const diff = Math.abs(allStrikes[i] - spot);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        atmIdx = i;
+      }
+    }
+    const start = Math.max(0, atmIdx - 7);
+    const end = Math.min(allStrikes.length, atmIdx + 8);
+    const selectedStrikes = allStrikes.slice(start, end);
+    const atmStrike = allStrikes[atmIdx];
+
+    const tokens = [];
+    const lookup = new Map();
+    for (const st of selectedStrikes) {
+      const pair = meta.strikes.get(st);
+      if (pair?.CE) {
+        tokens.push(pair.CE.token);
+        lookup.set(pair.CE.token, { strike: st, side: 'ce' });
+      }
+      if (pair?.PE) {
+        tokens.push(pair.PE.token);
+        lookup.set(pair.PE.token, { strike: st, side: 'pe' });
+      }
+    }
+
+    const fetched = await this._fetchQuotes({ NFO: tokens });
+    const rowMap = new Map();
+    for (const st of selectedStrikes) {
+      rowMap.set(st, {
+        strike: st,
+        isATM: st === atmStrike,
+        ce: { ltp: 0, changePct: 0, delta: 0, iv: 0, oi: 0, oiChangePct: 0, buildup: 'Neutral' },
+        pe: { ltp: 0, changePct: 0, delta: 0, iv: 0, oi: 0, oiChangePct: 0, buildup: 'Neutral' },
+      });
+    }
+
+    let totalCallOI = 0;
+    let totalPutOI = 0;
+
+    for (const q of fetched) {
+      const info = lookup.get(String(q.symbolToken));
+      if (!info) continue;
+      const row = rowMap.get(info.strike);
+      if (!row) continue;
+      const oi = Number(q.opnInterest) || 0;
+      const baseKey = `${key}:${info.strike}:${info.side}`;
+      if (!this.baselineOptOI.has(baseKey) && oi > 0) this.baselineOptOI.set(baseKey, oi);
+      const baseOI = this.baselineOptOI.get(baseKey) || oi || 1;
+      const oiChgPct = oi > 0 ? round(((oi - baseOI) / baseOI) * 100, 1) : 0;
+      const chgPct = round(q.percentChange || 0, 1);
+
+      row[info.side] = {
+        ltp: round(q.ltp),
+        changePct: chgPct,
+        delta: info.side === 'ce' ? round(Math.max(0.05, Math.min(0.95, 0.5 + (spot - info.strike) / Math.max(spot * 0.04, 1))), 2)
+          : round(Math.max(-0.95, Math.min(-0.05, -0.5 + (spot - info.strike) / Math.max(spot * 0.04, 1))), 2),
+        iv: 0, // SmartAPI quote endpoint doesn't provide IV; wire Greeks endpoint if desired
+        oi,
+        oiChangePct: oiChgPct,
+        buildup: classifyBuildup(chgPct, oiChgPct),
+      };
+      if (info.side === 'ce') totalCallOI += oi;
+      else totalPutOI += oi;
+    }
+
+    const rows = Array.from(rowMap.values()).sort((a, b) => a.strike - b.strike);
+    let maxPain = atmStrike;
+    let minPain = Infinity;
+    for (const cand of rows) {
+      let pain = 0;
+      for (const r of rows) {
+        if (cand.strike > r.strike) pain += (cand.strike - r.strike) * r.ce.oi;
+        if (cand.strike < r.strike) pain += (r.strike - cand.strike) * r.pe.oi;
+      }
+      if (pain < minPain) {
+        minPain = pain;
+        maxPain = cand.strike;
+      }
+    }
+
+    const maxCallRow = rows.reduce((a, b) => (b.ce.oi > a.ce.oi ? b : a), rows[0]);
+    const maxPutRow = rows.reduce((a, b) => (b.pe.oi > a.pe.oi ? b : a), rows[0]);
+    const pcr = totalCallOI > 0 ? round(totalPutOI / totalCallOI, 2) : 0;
+
+    const chain = {
+      symbol: key,
+      label: cfg.label,
+      expiry: meta.expiry,
+      lotSize: meta.lotSize,
+      strikeStep: cfg.strikeStep,
+      spot,
+      spotChangePct: spotObj.changePct,
+      futPrice: spotObj.futPrice,
+      basis: spotObj.futPrice ? round(spotObj.futPrice - spot, 2) : 0,
+      atmStrike,
+      atmIv: 0,
+      pcr,
+      maxPain,
+      resistanceStrike: maxCallRow?.strike || atmStrike,
+      supportStrike: maxPutRow?.strike || atmStrike,
+      totalCallOI,
+      totalPutOI,
+      sentiment: pcr >= 1.15 ? 'Bullish' : pcr > 0 && pcr <= 0.85 ? 'Bearish' : 'Neutral',
+      rows,
+    };
+    this.optionChains.set(key, chain);
+    return chain;
+  }
+
+  getOptionChain(symbolKey = 'NIFTY') {
+    const key = symbolKey.toUpperCase();
+    return this.optionChains.get(key) || null;
+  }
+
+  getCandles(symbol = 'NIFTY 50') {
+    return this.candles.get(symbol) || [];
+  }
+
+  getLivePrice(symbol, optionStrike = null, optionType = null) {
+    if (optionStrike && optionType) {
+      const chain = this.optionChains.get(symbol.toUpperCase());
+      const row = chain?.rows?.find((r) => r.strike === Number(optionStrike));
+      if (row) return optionType === 'CE' ? row.ce.ltp : row.pe.ltp;
+    }
+    if (this.indices.has(symbol)) return this.indices.get(symbol).ltp || null;
+    if (this.stocks.has(symbol)) return this.stocks.get(symbol).ltp || null;
+    return null;
+  }
+
+  getFuturesScreener() {
+    const list = [];
+    for (const idx of this.indices.values()) {
+      if (!idx.fno || !idx.futPrice) continue;
+      list.push({
+        symbol: idx.short,
+        type: 'Index Fut',
+        spot: idx.ltp,
+        futPrice: idx.futPrice,
+        basis: round(idx.futPrice - idx.ltp, 2),
+        changePct: idx.changePct,
+        oi: idx.futOI,
+        oiChangePct: idx.futOIChangePct,
+        buildup: idx.buildup,
+        lotSize: this.futTokens.get(idx.short)?.lotSize || idx.lotSize,
+      });
+    }
+    for (const s of this.stocks.values()) {
+      if (!s.futPrice) continue;
+      list.push({
+        symbol: s.symbol,
+        type: 'Stock Fut',
+        spot: s.ltp,
+        futPrice: s.futPrice,
+        basis: round(s.futPrice - s.ltp, 2),
+        changePct: s.changePct,
+        oi: s.futOI,
+        oiChangePct: s.futOIChangePct,
+        buildup: s.buildup,
+        lotSize: this.futTokens.get(s.symbol)?.lotSize || s.lotSize,
+      });
+    }
+    return list.sort((a, b) => Math.abs(b.oiChangePct) - Math.abs(a.oiChangePct));
+  }
+
+  getSnapshot() {
+    const indices = Array.from(this.indices.values());
+    const stocks = Array.from(this.stocks.values()).filter((s) => s.ltp > 0);
+    const allStocks = stocks.length ? stocks : Array.from(this.stocks.values());
+    const advancers = stocks.filter((s) => s.changePct > 0).length;
+    const decliners = stocks.filter((s) => s.changePct < 0).length;
+    const unchanged = stocks.length - advancers - decliners;
+    const topGainers = [...stocks].sort((a, b) => b.changePct - a.changePct).slice(0, 6);
+    const topLosers = [...stocks].sort((a, b) => a.changePct - b.changePct).slice(0, 6);
+    const niftyChain = this.optionChains.get('NIFTY');
+
+    return {
+      timestamp: this.lastUpdated || Date.now(),
+      tickCount: this.tickCount,
+      indices,
+      stocks: allStocks,
+      topGainers,
+      topLosers,
+      sectors: this.sectors,
+      breadth: {
+        advancers,
+        decliners,
+        unchanged,
+        total: stocks.length || allStocks.length,
+        ratio: round(advancers / Math.max(decliners, 1), 2),
+      },
+      niftySummary: {
+        pcr: niftyChain?.pcr ?? 0,
+        maxPain: niftyChain?.maxPain ?? 0,
+        support: niftyChain?.supportStrike ?? 0,
+        resistance: niftyChain?.resistanceStrike ?? 0,
+        atmIv: niftyChain?.atmIv ?? 0,
+        sentiment: niftyChain?.sentiment ?? 'Neutral',
+      },
+      optionSymbols: OPTION_CHAIN_SYMBOLS.map((c) => ({ key: c.key, label: c.label })),
+      futuresScreener: this.getFuturesScreener(),
+    };
+  }
+}

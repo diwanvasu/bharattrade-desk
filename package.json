@@ -1,0 +1,15 @@
+{
+  "name": "bharattrade-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal live Indian market dashboard (Equities, F&O, Buy/Sell/SL signals, IPO analyzer, Paper Trading) with pluggable broker API adapters — zero external dependencies.",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "check": "node --check server/index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
