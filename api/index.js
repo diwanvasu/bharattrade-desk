@@ -39,17 +39,17 @@ async function ensureFreshData(provider) {
   lastPollAt = now;
 
   if (provider === 'angelone') {
-    const res = await angelEngine.poll();
+    const res = await angelEngine.poll({ fast: true });
     if (res.ok) {
       signalEngine.updatePositions(angelEngine);
       foAlertEngine.evaluate(angelEngine, signalEngine);
       return;
     }
-    await yahooEngine.poll().catch(() => {});
+    await yahooEngine.poll().catch(() => { });
     return;
   }
   if (provider === 'yahoo') {
-    await yahooEngine.poll().catch(() => {});
+    await yahooEngine.poll().catch(() => { });
     if (yahooEngine.tickCount > 0) {
       signalEngine.updatePositions(yahooEngine);
       foAlertEngine.evaluate(yahooEngine, signalEngine);

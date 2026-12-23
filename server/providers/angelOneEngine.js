@@ -6,7 +6,9 @@ import { INDICES, SECTORS, STOCKS, OPTION_CHAIN_SYMBOLS } from '../marketUnivers
 
 const ANGEL_BASE = 'https://apiconnect.angelone.in';
 const SCRIP_MASTER_URL = 'https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json';
-const SCRIP_CACHE_FILE = path.resolve(process.cwd(), 'data', 'angel_scrip_master.json');
+const SCRIP_CACHE_FILE = process.env.VERCEL
+  ? '/tmp/angel_scrip_master.json'
+  : path.resolve(process.cwd(), 'data', 'angel_scrip_master.json');
 const MAX_CACHE_AGE_MS = 18 * 60 * 60 * 1000; // 18 hours
 
 // Known current Angel One SmartAPI index symbol tokens (fallback if scrip master lookup misses)
@@ -16,6 +18,28 @@ const DEFAULT_INDEX_TOKENS = {
   'FINNIFTY': { exchange: 'NSE', token: '99926037', tradingsymbol: 'Nifty Fin Service' },
   'SENSEX': { exchange: 'BSE', token: '99919000', tradingsymbol: 'SENSEX' },
   'INDIA VIX': { exchange: 'NSE', token: '99926017', tradingsymbol: 'India VIX' },
+};
+
+// Verified Angel One NSE equity tokens — enables instant sub-2s cold starts on Vercel without downloading 35MB Scrip Master
+const DEFAULT_EQUITY_TOKENS = {
+  RELIANCE: { token: '2885', tradingsymbol: 'RELIANCE-EQ' },
+  HDFCBANK: { token: '1333', tradingsymbol: 'HDFCBANK-EQ' },
+  ICICIBANK: { token: '4963', tradingsymbol: 'ICICIBANK-EQ' },
+  INFY: { token: '1594', tradingsymbol: 'INFY-EQ' },
+  TCS: { token: '11536', tradingsymbol: 'TCS-EQ' },
+  SBIN: { token: '3045', tradingsymbol: 'SBIN-EQ' },
+  AXISBANK: { token: '5900', tradingsymbol: 'AXISBANK-EQ' },
+  KOTAKBANK: { token: '1922', tradingsymbol: 'KOTAKBANK-EQ' },
+  LT: { token: '11483', tradingsymbol: 'LT-EQ' },
+  BHARTIARTL: { token: '10604', tradingsymbol: 'BHARTIARTL-EQ' },
+  TATAMOTORS: { token: '3456', tradingsymbol: 'TMPV-EQ' },
+  MARUTI: { token: '10999', tradingsymbol: 'MARUTI-EQ' },
+  SUNPHARMA: { token: '3351', tradingsymbol: 'SUNPHARMA-EQ' },
+  ITC: { token: '1660', tradingsymbol: 'ITC-EQ' },
+  HINDUNILVR: { token: '1394', tradingsymbol: 'HINDUNILVR-EQ' },
+  BAJFINANCE: { token: '317', tradingsymbol: 'BAJFINANCE-EQ' },
+  TATASTEEL: { token: '3499', tradingsymbol: 'TATASTEEL-EQ' },
+  ADANIENT: { token: '25', tradingsymbol: 'ADANIENT-EQ' },
 };
 
 function round(val, digits = 2) {
@@ -129,7 +153,7 @@ export class AngelOneEngine {
     this.loginInFlight = null;
 
     this.scripLoaded = false;
-    this.eqTokens = new Map(); // symbol -> { token, tradingsymbol }
+    this.eqTokens = new Map(Object.entries(DEFAULT_EQUITY_TOKENS)); // symbol -> { token, tradingsymbol }
     this.idxTokens = new Map(Object.entries(DEFAULT_INDEX_TOKENS));
     this.futTokens = new Map(); // underlying -> { token, tradingsymbol, expiry, lotSize }
     this.optMeta = new Map(); // underlying -> { expiry, lotSize, strikes: Map<strike, { CE, PE }> }
@@ -526,7 +550,9 @@ export class AngelOneEngine {
    * for timeframes: 1m | 5m | 15m | 1D.
    */
   async getHistoricalCandles(symbol = 'NIFTY 50', tf = '5m') {
-    await this.ensureScripMaster();
+    if (!this.idxTokens.has(symbol) && !this.eqTokens.has(symbol)) {
+      await this.ensureScripMaster();
+    }
     if (!this.jwtToken) await this.login();
     const creds = this._getCreds();
 
@@ -625,9 +651,10 @@ export class AngelOneEngine {
     return out;
   }
 
-  async poll() {
+  async poll(opts = {}) {
+    const fastMode = Boolean(opts.fast);
     try {
-      await this.ensureScripMaster();
+      if (!fastMode) await this.ensureScripMaster();
       if (!this.jwtToken) await this.login();
 
       const nseTokens = [];
@@ -761,10 +788,12 @@ export class AngelOneEngine {
         return { name: sec.name, changePct: 0 };
       });
 
-      // Refresh NIFTY + BANKNIFTY option chains live on each poll (others fetched on demand)
-      await this.fetchOptionChain('NIFTY').catch(() => {});
-      if (this.tickCount % 2 === 1) {
-        await this.fetchOptionChain('BANKNIFTY').catch(() => {});
+      // Refresh NIFTY + BANKNIFTY option chains live on each poll (skipped in fast serverless mode to avoid 35MB cold start)
+      if (!fastMode) {
+        await this.fetchOptionChain('NIFTY').catch(() => {});
+        if (this.tickCount % 2 === 1) {
+          await this.fetchOptionChain('BANKNIFTY').catch(() => {});
+        }
       }
 
       this.connected = true;
