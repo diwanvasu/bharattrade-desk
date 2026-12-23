@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { OPTION_CHAIN_SYMBOLS } from './marketUniverse.js';
+import { getIndianMarketStatus } from './marketClock.js';
 
 function round(val, digits = 2) {
   const n = Number(val);
@@ -27,10 +28,30 @@ export class FOAlertEngine {
     this.lastVerdicts = new Map(); // underlying -> 'BUY_CE' | 'BUY_PE' | 'WAIT'
     this.lastNotifyAt = new Map(); // underlying -> epoch ms (cooldown to avoid spam)
     this.history = []; // recent CE/PE alert events
-    this.cooldownMs = 90 * 1000; // 90s per symbol cooldown unless direction flips
+    this.cooldownMs = 15 * 60 * 1000; // 15 min per symbol cooldown unless direction flips
+    this.hasBaseline = false; // prevents startup burst alerts
   }
 
-  async sendTelegram(text) {
+  isTelegramWindowOpen(now = new Date()) {
+    const mkt = getIndianMarketStatus(now);
+    if (!mkt.isOpen) return false;
+    const parts = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const totalMin = Number(map.hour || 0) * 60 + Number(map.minute || 0);
+    // Active F&O alert window: 09:20–15:15 IST Mon–Fri (no opening/closing noise)
+    return totalMin >= 9 * 60 + 20 && totalMin <= 15 * 60 + 15;
+  }
+
+  async sendTelegram(text, force = false) {
+    if (!force && process.env.VERCEL && process.env.ENABLE_VERCEL_TELEGRAM !== 'true') {
+      return false; // Let always-on Docker server own scheduled/live Telegram alerts (avoids cold-start spam)
+    }
     const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
     if (!token || !chatId) return false;
@@ -219,6 +240,8 @@ export class FOAlertEngine {
     const newAlerts = [];
     const nowMs = Date.now();
 
+    const alertWindowOpen = this.isTelegramWindowOpen();
+
     for (const cfg of OPTION_CHAIN_SYMBOLS) {
       const analysis = this.analyzeSymbol(cfg, engine, riskAmt);
       if (!analysis) continue;
@@ -230,7 +253,8 @@ export class FOAlertEngine {
       const directionChanged = prevVerdict && prevVerdict !== analysis.verdict;
       const cooldownPassed = nowMs - lastTime >= this.cooldownMs;
 
-      if (isActionable && (directionChanged || (!prevVerdict && analysis.score >= 70) || (prevVerdict !== analysis.verdict && cooldownPassed))) {
+      // Only send auto Call/Put notifications DURING live NSE hours (09:20–15:15 IST) & after initial baseline
+      if (this.hasBaseline && alertWindowOpen && isActionable && (directionChanged || (prevVerdict === 'WAIT' && cooldownPassed))) {
         const alertObj = {
           id: `fo-${crypto.randomUUID().slice(0, 8)}`,
           time: nowIST(),
@@ -276,8 +300,9 @@ export class FOAlertEngine {
 
       this.lastVerdicts.set(cfg.key, analysis.verdict);
     }
+    if (calls.length > 0) this.hasBaseline = true;
 
-    return { calls, history: this.history, newAlerts };
+    return { calls, history: this.history, newAlerts, alertWindowOpen };
   }
 
   triggerTestAlert(signalEngine) {
@@ -303,7 +328,7 @@ export class FOAlertEngine {
     if (signalEngine?._pushAlert) {
       signalEngine._pushAlert('INFO', 'Test F&O Alert', alertObj.message);
     }
-    this.sendTelegram(`🔔 <b>BharatTrade Test Alert</b>\nTelegram F&O Call/Put notifications are working!`).catch(() => {});
+    this.sendTelegram(`🔔 <b>BharatTrade Test Alert</b>\nTelegram F&O Call/Put notifications are working! (Auto alerts only fire Mon–Fri 09:20–15:15 IST.)`, true).catch(() => {});
     return alertObj;
   }
 }
