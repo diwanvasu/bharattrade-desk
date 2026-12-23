@@ -1332,6 +1332,9 @@ function renderProviders() {
       if (state.providersInfo?.serverless && !angelOneStatus.configured) {
         angelErr.textContent = 'Running on Vercel: set DATA_PROVIDER=angelone, ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN, and ANGEL_TOTP_SECRET in Vercel Project Settings → Environment Variables, then Redeploy.';
         angelErr.classList.remove('hidden');
+      } else if (state.providersInfo?.serverless && angelOneStatus.configured && !angelOneStatus.lastError) {
+        angelErr.textContent = 'Vercel Environment Variables detected. Click "Test & Connect Angel One Live" below to test live login.';
+        angelErr.classList.remove('hidden');
       } else if (angelOneStatus.lastError) {
         angelErr.textContent = angelOneStatus.lastError;
         angelErr.classList.remove('hidden');
@@ -1651,6 +1654,13 @@ function bindEvents() {
     btn.disabled = true;
     btn.textContent = 'Connecting to Angel One...';
     try {
+      if (state.providersInfo?.serverless) {
+        const testRes = await apiPost('/api/provider', { provider: 'angelone', action: 'test' });
+        toast(testRes.message || 'Checked Vercel Angel One configuration.', testRes.ok ? 'up' : 'warn');
+        state.providersInfo = await apiGet('/api/providers');
+        renderProviders();
+        return;
+      }
       const res = await apiPost('/api/angelone/config', {
         apiKey: document.getElementById('angel-api-key').value.trim(),
         clientCode: document.getElementById('angel-client-code').value.trim(),
