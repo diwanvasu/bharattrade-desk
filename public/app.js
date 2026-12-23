@@ -89,7 +89,7 @@ async function apiPost(url, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw new Error(data.error || data.message || `Request failed: ${res.status}`);
   return data;
 }
 
@@ -235,10 +235,10 @@ function renderFoAlerts(payload) {
 
               <div class="fo-checks">
                 ${c.checks
-                  .map(
-                    (ck) => `<div class="fo-chk" title="${ck.detail}"><span class="fo-dot ${ck.status}"></span><span>${ck.label}: <b style="color:${ck.status === 'CALL' ? '#34d399' : ck.status === 'PUT' ? '#fb7185' : '#fbbf24'};">${ck.status}</b></span></div>`
-                  )
-                  .join('')}
+              .map(
+                (ck) => `<div class="fo-chk" title="${ck.detail}"><span class="fo-dot ${ck.status}"></span><span>${ck.label}: <b style="color:${ck.status === 'CALL' ? '#34d399' : ck.status === 'PUT' ? '#fb7185' : '#fbbf24'};">${ck.status}</b></span></div>`
+              )
+              .join('')}
               </div>
 
               <div class="signal-foot" style="padding-top:7px;">
@@ -284,15 +284,15 @@ function renderFoAlerts(payload) {
         <div class="fo-hist-title">Recent Call / Put Notifications (${history.length})</div>
         <div class="fo-hist-list">
           ${history
-            .slice(0, 8)
-            .map(
-              (h) => `
+          .slice(0, 8)
+          .map(
+            (h) => `
             <div class="fo-hist-pill ${h.verdict}">
               <div style="font-weight:700;">${h.verdictLabel} · <span class="mono">${h.contract}</span></div>
               <div class="mono text-secondary" style="font-size:10.5px;">${h.time} · ₹${fmtINR(h.entry)} | SL ₹${fmtINR(h.stopLoss)} | T1 ₹${fmtINR(h.target1)}</div>
             </div>`
-            )
-            .join('')}
+          )
+          .join('')}
         </div>
       `;
     }
@@ -491,10 +491,10 @@ function renderMoversTable(rows) {
       </thead>
       <tbody>
         ${rows
-          .map((s) => {
-            const up = s.changePct >= 0;
-            const badgeCls = s.trend.includes('Bull') ? 'badge-up' : s.trend.includes('Bear') ? 'badge-down' : 'badge-muted';
-            return `
+      .map((s) => {
+        const up = s.changePct >= 0;
+        const badgeCls = s.trend.includes('Bull') ? 'badge-up' : s.trend.includes('Bear') ? 'badge-down' : 'badge-muted';
+        return `
               <tr class="clickable" data-sym="${s.symbol}">
                 <td><b>${s.symbol}</b><div class="text-muted" style="font-size:10.5px;">${s.sector}</div></td>
                 <td class="text-right mono">${fmtINR(s.ltp)}</td>
@@ -507,8 +507,8 @@ function renderMoversTable(rows) {
                 </td>
               </tr>
             `;
-          })
-          .join('')}
+      })
+      .join('')}
       </tbody>
     </table>
   `;
@@ -580,10 +580,10 @@ function renderFnoView() {
       </thead>
       <tbody>
         ${chain.rows
-          .map((r) => {
-            const cBar = (r.ce.oi / maxOI) * 100;
-            const pBar = (r.pe.oi / maxOI) * 100;
-            return `
+      .map((r) => {
+        const cBar = (r.ce.oi / maxOI) * 100;
+        const pBar = (r.pe.oi / maxOI) * 100;
+        return `
               <tr class="${r.isATM ? 'atm-row' : ''}">
                 <td class="text-center"><button class="btn btn-xs btn-up" data-opt-buy="1" data-strike="${r.strike}" data-type="CE" data-ltp="${r.ce.ltp}">B</button></td>
                 <td class="text-right mono oi-cell"><span class="oi-bar call" style="width:${cBar.toFixed(0)}%"></span><span class="oi-text">${fmtLakhs(r.ce.oi)}</span></td>
@@ -600,8 +600,8 @@ function renderFnoView() {
                 <td class="text-center"><button class="btn btn-xs btn-down" data-opt-buy="1" data-strike="${r.strike}" data-type="PE" data-ltp="${r.pe.ltp}">B</button></td>
               </tr>
             `;
-          })
-          .join('')}
+      })
+      .join('')}
       </tbody>
     </table>
   `;
@@ -645,8 +645,8 @@ function renderFnoView() {
       </thead>
       <tbody>
         ${snapshot.futuresScreener
-          .map(
-            (f) => `
+      .map(
+        (f) => `
           <tr>
             <td><b>${f.symbol}</b> <span class="text-muted" style="font-size:10.5px;">Lot ${f.lotSize}</span></td>
             <td><span class="badge badge-muted">${f.type}</span></td>
@@ -658,8 +658,8 @@ function renderFnoView() {
             <td class="text-right mono ${f.oiChangePct >= 0 ? 'text-up' : 'text-down'}">${f.oiChangePct >= 0 ? '+' : ''}${f.oiChangePct}%</td>
             <td>${buildupBadge(f.buildup)}</td>
           </tr>`
-          )
-          .join('')}
+      )
+      .join('')}
       </tbody>
     </table>
   `;
@@ -822,14 +822,14 @@ function renderPicksView(payload) {
           </thead>
           <tbody>
             ${sorted
-              .map((c) => {
-                const badgeCls =
-                  c.verdict === 'BUY_CE' ? 'badge-up' : c.verdict === 'BUY_PE' ? 'badge-down' : 'badge-warn';
-                const topReason =
-                  c.checks.find((x) => x.status === (c.verdict === 'BUY_CE' ? 'CALL' : c.verdict === 'BUY_PE' ? 'PUT' : 'WAIT'))?.detail ||
-                  c.checks[0]?.detail ||
-                  '';
-                return `
+          .map((c) => {
+            const badgeCls =
+              c.verdict === 'BUY_CE' ? 'badge-up' : c.verdict === 'BUY_PE' ? 'badge-down' : 'badge-warn';
+            const topReason =
+              c.checks.find((x) => x.status === (c.verdict === 'BUY_CE' ? 'CALL' : c.verdict === 'BUY_PE' ? 'PUT' : 'WAIT'))?.detail ||
+              c.checks[0]?.detail ||
+              '';
+            return `
                   <tr>
                     <td><b>${c.label}</b><div class="mono text-muted" style="font-size:10.5px;">Spot ₹${fmtINR(c.spot, 1)}</div></td>
                     <td><span class="badge ${badgeCls}">${c.verdictLabel}</span></td>
@@ -843,8 +843,8 @@ function renderPicksView(payload) {
                     <td class="text-right"><button class="btn btn-xs ${c.optionType === 'CE' ? 'btn-up' : 'btn-down'}" data-pick-fo="${c.key}">Paper ${c.optionType}</button></td>
                   </tr>
                 `;
-              })
-              .join('')}
+          })
+          .join('')}
           </tbody>
         </table>
       `;
@@ -1020,10 +1020,10 @@ function renderIpos() {
         ipo.verdict.includes('STRONG') || ipo.verdict.includes('POSITIVE')
           ? 'badge-up'
           : ipo.verdict.includes('CAUTION') || ipo.verdict.includes('DISCOUNT')
-          ? 'badge-down'
-          : ipo.verdict.includes('WATCH')
-          ? 'badge-info'
-          : 'badge-muted';
+            ? 'badge-down'
+            : ipo.verdict.includes('WATCH')
+              ? 'badge-info'
+              : 'badge-muted';
       const priceText =
         ipo.priceBandLow && ipo.priceBandHigh
           ? ipo.priceBandLow === ipo.priceBandHigh
@@ -1035,24 +1035,24 @@ function renderIpos() {
         ipo.status === 'LISTED'
           ? 'Listing Gain'
           : ipo.gmp != null
-          ? 'GMP (Unofficial)'
-          : 'Subscribed';
+            ? 'GMP (Unofficial)'
+            : 'Subscribed';
       const thirdVal =
         ipo.status === 'LISTED'
           ? ipo.listingGainPct != null
             ? `${ipo.listingGainPct >= 0 ? '+' : ''}${ipo.listingGainPct}%`
             : 'N/A'
           : ipo.gmp != null
-          ? `${ipo.gmp >= 0 ? '+' : ''}₹${ipo.gmp}${ipo.gmpGainPct != null ? ` (${ipo.gmpGainPct}%)` : ''}`
-          : ipo.subscription != null
-          ? `${ipo.subscription}x`
-          : 'Pending';
+            ? `${ipo.gmp >= 0 ? '+' : ''}₹${ipo.gmp}${ipo.gmpGainPct != null ? ` (${ipo.gmpGainPct}%)` : ''}`
+            : ipo.subscription != null
+              ? `${ipo.subscription}x`
+              : 'Pending';
       const thirdCls =
         (ipo.status === 'LISTED' && ipo.listingGainPct < 0) || (ipo.gmp != null && ipo.gmp < 0)
           ? 'text-down'
           : (ipo.status === 'LISTED' && ipo.listingGainPct > 0) || (ipo.gmp != null && ipo.gmp > 0) || (ipo.subscription || 0) >= 2
-          ? 'text-up'
-          : 'text-secondary';
+            ? 'text-up'
+            : 'text-secondary';
 
       return `
         <article class="ipo-card">
@@ -1212,8 +1212,8 @@ function renderPaperView(payload) {
         </thead>
         <tbody>
           ${portfolio.positions
-            .map(
-              (p) => `
+        .map(
+          (p) => `
             <tr>
               <td><b>${p.symbol}</b><div class="text-muted" style="font-size:10.5px;">${p.segment} · ${p.openedAt}</div></td>
               <td><span class="badge ${p.action === 'BUY' ? 'badge-up' : 'badge-down'}">${p.action}</span></td>
@@ -1227,8 +1227,8 @@ function renderPaperView(payload) {
               </td>
               <td class="text-right"><button class="btn btn-xs btn-ghost-danger" data-close-pos="${p.id}">Close</button></td>
             </tr>`
-            )
-            .join('')}
+        )
+        .join('')}
         </tbody>
       </table>
     `;
@@ -1247,8 +1247,8 @@ function renderPaperView(payload) {
   // Alerts feed
   document.getElementById('alerts-feed').innerHTML = portfolio.alerts.length
     ? portfolio.alerts
-        .map(
-          (a) => `
+      .map(
+        (a) => `
       <div class="alert-item ${a.type}">
         <div class="alert-top">
           <span>${a.title}</span>
@@ -1256,8 +1256,8 @@ function renderPaperView(payload) {
         </div>
         <div class="alert-detail">${a.detail}</div>
       </div>`
-        )
-        .join('')
+      )
+      .join('')
     : '<div class="empty-state">No alerts yet.</div>';
 
   // Closed trades
@@ -1281,8 +1281,8 @@ function renderPaperView(payload) {
         </thead>
         <tbody>
           ${portfolio.closedTrades
-            .map(
-              (t) => `
+        .map(
+          (t) => `
             <tr>
               <td><b>${t.symbol}</b></td>
               <td><span class="badge ${t.action === 'BUY' ? 'badge-up' : 'badge-down'}">${t.action}</span></td>
@@ -1293,8 +1293,8 @@ function renderPaperView(payload) {
               <td class="text-right mono ${t.pnl >= 0 ? 'text-up' : 'text-down'}" style="font-weight:700;">${t.pnl >= 0 ? '+' : ''}₹${fmtINR(t.pnl)} (${t.pnlPct >= 0 ? '+' : ''}${t.pnlPct}%)</td>
               <td class="text-right mono text-muted">${t.closedAt}</td>
             </tr>`
-            )
-            .join('')}
+        )
+        .join('')}
         </tbody>
       </table>
     `;
@@ -1329,7 +1329,10 @@ function renderProviders() {
       clientInput.value = angelOneStatus.clientCode;
     }
     if (angelErr) {
-      if (angelOneStatus.lastError) {
+      if (state.providersInfo?.serverless && !angelOneStatus.configured) {
+        angelErr.textContent = 'Running on Vercel: set DATA_PROVIDER=angelone, ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN, and ANGEL_TOTP_SECRET in Vercel Project Settings → Environment Variables, then Redeploy.';
+        angelErr.classList.remove('hidden');
+      } else if (angelOneStatus.lastError) {
         angelErr.textContent = angelOneStatus.lastError;
         angelErr.classList.remove('hidden');
       } else {
@@ -1358,17 +1361,15 @@ function renderProviders() {
             <span>·</span>
             <span>${p.latency}</span>
           </div>
-          ${
-            p.missingEnv?.length
-              ? `<div style="font-size:10.5px;color:#f59e0b;">Missing: <code>${p.missingEnv.join('</code> <code>')}</code></div>`
-              : ''
-          }
+          ${p.missingEnv?.length
+          ? `<div style="font-size:10.5px;color:#f59e0b;">Missing: <code>${p.missingEnv.join('</code> <code>')}</code></div>`
+          : ''
+        }
           <div class="provider-actions">
-            ${
-              isBuiltIn
-                ? `<button class="btn btn-sm ${isActive ? 'btn-ghost' : 'btn-primary'}" data-switch-prov="${p.id}">${isActive ? 'Running' : p.id === 'angelone' ? 'Activate Live' : 'Switch Feed'}</button>`
-                : `<button class="btn btn-sm btn-ghost" data-test-prov="${p.id}">Test Config</button>`
-            }
+            ${isBuiltIn
+          ? `<button class="btn btn-sm ${isActive ? 'btn-ghost' : 'btn-primary'}" data-switch-prov="${p.id}">${isActive ? 'Running' : p.id === 'angelone' ? 'Activate Live' : 'Switch Feed'}</button>`
+          : `<button class="btn btn-sm btn-ghost" data-test-prov="${p.id}">Test Config</button>`
+        }
           </div>
         </div>
       `;

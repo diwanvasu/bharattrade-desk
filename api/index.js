@@ -228,10 +228,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST' && pathname === '/api/angelone/config') {
-      return sendJson(res, 400, {
-        ok: false,
-        message: 'On Vercel, set ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN, and ANGEL_TOTP_SECRET in Project Settings → Environment Variables, then redeploy.',
-      });
+      const msg = 'On Vercel, set DATA_PROVIDER=angelone, ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN, and ANGEL_TOTP_SECRET in Project Settings → Environment Variables, then Redeploy.';
+      return sendJson(res, 400, { ok: false, error: msg, message: msg });
     }
 
     if (req.method === 'POST' && pathname === '/api/provider') {
