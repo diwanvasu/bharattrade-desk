@@ -1329,11 +1329,13 @@ function renderProviders() {
       clientInput.value = angelOneStatus.clientCode;
     }
     if (angelErr) {
+      angelErr.classList.remove('ok');
       if (state.providersInfo?.serverless && !angelOneStatus.configured) {
         angelErr.textContent = 'Running on Vercel: set DATA_PROVIDER=angelone, ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN, and ANGEL_TOTP_SECRET in Vercel Project Settings → Environment Variables, then Redeploy.';
         angelErr.classList.remove('hidden');
       } else if (state.providersInfo?.serverless && angelOneStatus.configured && !angelOneStatus.lastError) {
-        angelErr.textContent = 'Vercel Environment Variables detected. Click "Test & Connect Angel One Live" below to test live login.';
+        angelErr.textContent = '✅ Angel One Environment Variables active on Vercel — live market data is already connected. No need to fill this form (click "Test & Connect" anytime to re-check login).';
+        angelErr.classList.add('ok');
         angelErr.classList.remove('hidden');
       } else if (angelOneStatus.lastError) {
         angelErr.textContent = angelOneStatus.lastError;

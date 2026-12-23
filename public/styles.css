@@ -1109,6 +1109,11 @@ td.strike-col {
   font-size: 12px;
 }
 .angel-error.hidden { display: none; }
+.angel-error.ok {
+  background: var(--up-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+}
 
 /* F&O Call / Put Analyzer & Alerts */
 .fo-hub-card {
