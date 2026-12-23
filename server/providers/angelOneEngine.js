@@ -487,7 +487,10 @@ export class AngelOneEngine {
       for (const tok of tokens) flat.push({ ex, tok });
     }
 
-    for (const part of chunk(flat, 45)) {
+    const chunks = chunk(flat, 50);
+    for (let ci = 0; ci < chunks.length; ci++) {
+      if (ci > 0) await new Promise((r) => setTimeout(r, 1100));
+      const part = chunks[ci];
       const bodyMap = {};
       for (const { ex, tok } of part) {
         if (!bodyMap[ex]) bodyMap[ex] = [];
@@ -796,8 +799,9 @@ export class AngelOneEngine {
         return { name: sec.name, changePct: 0 };
       });
 
-      // Refresh 1 option chain alternately to stay well below Angel One rate limits
+      // Refresh 1 option chain alternately after a polite 1.2s pause (Angel One allows ~1 req/sec on /quote/)
       if (!fastMode) {
+        await new Promise((r) => setTimeout(r, 1200));
         const ocSym = this.tickCount % 2 === 1 ? 'NIFTY' : 'BANKNIFTY';
         await this.fetchOptionChain(ocSym).catch(() => {});
       }
