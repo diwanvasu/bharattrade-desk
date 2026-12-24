@@ -19,6 +19,13 @@ function nowIST() {
   });
 }
 
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
  * Multi-factor F&O Call (CE) / Put (PE) / Wait analyzer.
  * Detects state transitions and triggers in-app + browser + optional Telegram alerts.
@@ -291,7 +298,7 @@ export class FOAlertEngine {
         const buildup = futObj?.buildup || 'N/A';
         const oiChg = futObj?.futOIChangePct ?? 0;
         const checkLines = analysis.checks
-          .map((ck) => `• ${ck.label}: <b>${ck.status}</b> (${ck.detail})`)
+          .map((ck) => `• ${escHtml(ck.label)}: <b>${escHtml(ck.status)}</b> (${escHtml(ck.detail)})`)
           .join('\n');
         const tgText =
           `<b>${analysis.verdict === 'BUY_CE' ? '🟢' : '🔴'} ${analysis.key} — ${analysis.verdictLabel}</b>\n` +
@@ -333,7 +340,7 @@ export class FOAlertEngine {
     const oiChg = idx?.futOIChangePct ?? 0;
     const icon = analysis.verdict === 'BUY_CE' ? '🟢' : analysis.verdict === 'BUY_PE' ? '🔴' : '🟡';
     const checkLines = analysis.checks
-      .map((ck) => `${ck.status === 'CALL' ? '🟢' : ck.status === 'PUT' ? '🔴' : '🟡'} ${ck.label}: ${ck.detail}`)
+      .map((ck) => `${ck.status === 'CALL' ? '🟢' : ck.status === 'PUT' ? '🔴' : '🟡'} ${escHtml(ck.label)}: ${escHtml(ck.detail)}`)
       .join('\n');
 
     const text =
