@@ -56,8 +56,12 @@ export class FOAlertEngine {
   }
 
   async sendTelegram(text, force = false) {
+    // Telegram alerts disabled by default — dashboard-only mode unless ENABLE_TELEGRAM=true
+    if (process.env.ENABLE_TELEGRAM !== 'true') {
+      return false;
+    }
     if (!force && process.env.VERCEL && process.env.ENABLE_VERCEL_TELEGRAM !== 'true') {
-      return false; // Let always-on Docker server own scheduled/live Telegram alerts (avoids cold-start spam)
+      return false;
     }
     const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();

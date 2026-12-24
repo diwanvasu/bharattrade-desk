@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=6" />
+    <link rel="stylesheet" href="/styles.css?v=7" />
   </head>
   <body>
     <div class="app-shell">
@@ -84,6 +84,11 @@
       <main class="main-content">
         <!-- TAB 1: Overview -->
         <section id="tab-overview" class="tab-panel active">
+          <!-- Featured Live NIFTY Call (CE) / Put (PE) Decision Panel -->
+          <div id="nifty-hero-panel" class="card nifty-hero-card">
+            <div class="empty-state" style="padding:12px;">Analyzing live NIFTY Futures &amp; Options...</div>
+          </div>
+
           <div class="kpi-grid" id="overview-kpis"></div>
 
           <div class="overview-grid">
@@ -222,7 +227,6 @@
               </div>
               <div class="toolbar-group">
                 <button class="btn btn-sm btn-primary" id="btn-enable-notifs">Enable Browser Alerts</button>
-                <button class="btn btn-sm btn-up" id="btn-send-nifty-tg" title="Send live NIFTY Futures + Options analysis to Telegram right now">Send NIFTY to Telegram</button>
                 <label class="toggle-chip" title="Play sound chime on new Call/Put alert">
                   <input type="checkbox" id="chk-sound-alert" checked />
                   <span>Sound</span>
@@ -466,6 +470,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=6"></script>
+    <script type="module" src="/app.js?v=7"></script>
   </body>
 </html>

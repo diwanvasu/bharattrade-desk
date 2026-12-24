@@ -356,7 +356,87 @@ function renderTopbar(payload) {
   if (document.activeElement !== speed) speed.value = String(tickIntervalMs);
 }
 
+function renderNiftyHero(payload) {
+  const el = document.getElementById('nifty-hero-panel');
+  if (!el) return;
+  const calls = payload?.foAlerts?.calls || [];
+  const nifty = calls.find((c) => c.key === 'NIFTY') || calls[0];
+  if (!nifty) {
+    el.className = 'card nifty-hero-card';
+    el.innerHTML = '<div class="empty-state" style="padding:12px;">Loading live NIFTY Futures &amp; Options Call/Put analysis...</div>';
+    return;
+  }
+
+  const totalPts = Math.max(1, (nifty.bullScore || 0) + (nifty.bearScore || 0));
+  const bullPct = Math.round(((nifty.bullScore || 0) / totalPts) * 100);
+  const bearPct = 100 - bullPct;
+  const basis = nifty.futPrice ? nifty.futPrice - nifty.spot : 0;
+  const vClass = nifty.verdict === 'BUY_CE' ? 'text-up' : nifty.verdict === 'BUY_PE' ? 'text-down' : 'text-warn';
+  const vIcon = nifty.verdict === 'BUY_CE' ? '▲' : nifty.verdict === 'BUY_PE' ? '▼' : '●';
+
+  el.className = `card nifty-hero-card ${nifty.verdict}`;
+  el.innerHTML = `
+    <div class="hero-top">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div class="hero-verdict ${vClass}">${vIcon} NIFTY: ${nifty.verdictLabel}</div>
+        <span class="hero-contract">${nifty.contract}</span>
+        <span class="badge badge-muted">Strength: ${nifty.strength} (${nifty.score}/100)</span>
+        <span class="text-muted mono" style="font-size:11px;">${nifty.updatedAt} IST</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm ${nifty.optionType === 'CE' ? 'btn-up' : 'btn-down'}" id="hero-paper-btn">Paper ${nifty.optionType} (1 Lot)</button>
+        <button class="btn btn-sm btn-ghost" id="hero-chain-btn">Option Chain →</button>
+      </div>
+    </div>
+
+    <div class="hero-mid">
+      <div class="hero-stat"><div class="level-label">Spot</div><div class="level-val">₹${fmtINR(nifty.spot)}</div></div>
+      <div class="hero-stat"><div class="level-label">Future (Basis)</div><div class="level-val">₹${fmtINR(nifty.futPrice || nifty.spot)} <span class="${basis >= 0 ? 'text-up' : 'text-down'}" style="font-size:10.5px;">${basis >= 0 ? '+' : ''}${fmtINR(basis, 1)}</span></div></div>
+      <div class="hero-stat"><div class="level-label">Entry (Option)</div><div class="level-val">₹${fmtINR(nifty.entry)}</div></div>
+      <div class="hero-stat"><div class="level-label">Stop Loss</div><div class="level-val text-down">₹${fmtINR(nifty.stopLoss)}</div></div>
+      <div class="hero-stat"><div class="level-label">Target 1 / T2</div><div class="level-val text-up">₹${fmtINR(nifty.target1)} <span class="text-muted" style="font-size:10.5px;">/ ₹${fmtINR(nifty.target2, 0)}</span></div></div>
+      <div class="hero-stat"><div class="level-label">PCR / Max Pain</div><div class="level-val">${nifty.pcr} <span class="text-muted" style="font-size:10.5px;">/ ${nifty.maxPain}</span></div></div>
+      <div class="hero-stat"><div class="level-label">Risk / Lot (${nifty.lotSize})</div><div class="level-val text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</div></div>
+    </div>
+
+    <div class="hero-meter">
+      <span class="text-up mono" style="font-weight:700;">CALL (CE) ${nifty.bullScore}</span>
+      <div class="hero-bar">
+        <div class="hero-bull" style="width:${bullPct}%"></div>
+        <div class="hero-bear" style="width:${bearPct}%"></div>
+      </div>
+      <span class="text-down mono" style="font-weight:700;">PUT (PE) ${nifty.bearScore}</span>
+    </div>
+
+    <div class="hero-checks">
+      ${(nifty.checks || [])
+        .map(
+          (ck) => `<div class="hero-chk-pill" title="${ck.detail}"><span class="fo-dot ${ck.status}"></span><b>${ck.label}:</b> <span style="color:${ck.status === 'CALL' ? '#34d399' : ck.status === 'PUT' ? '#fb7185' : '#fbbf24'};font-weight:600;">${ck.status}</span> <span class="text-muted">${ck.detail}</span></div>`
+        )
+        .join('')}
+    </div>
+  `;
+
+  el.querySelector('#hero-paper-btn')?.addEventListener('click', async () => {
+    await openPaperTrade({
+      symbol: nifty.contract,
+      underlying: nifty.key,
+      spotSymbol: nifty.key,
+      segment: 'OPTIONS',
+      optionStrike: nifty.strike,
+      optionType: nifty.optionType,
+      action: 'BUY',
+      entry: nifty.entry,
+      stopLoss: nifty.stopLoss,
+      target1: nifty.target1,
+      qty: nifty.lotSize,
+    });
+  });
+  el.querySelector('#hero-chain-btn')?.addEventListener('click', () => switchTab('fno'));
+}
+
 function renderOverview(payload) {
+  renderNiftyHero(payload);
   const { snapshot, portfolio, signals } = payload;
   const nifty = snapshot.indices.find((i) => i.short === 'NIFTY');
   const vix = snapshot.indices.find((i) => i.isVix);

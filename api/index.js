@@ -33,6 +33,82 @@ function getActiveEngine(provider) {
   return mockEngine;
 }
 
+let lastHistSyncAt = 0;
+
+function ensureSyntheticOptionChain(engine, symbolKey = 'NIFTY') {
+  const existing = engine.getOptionChain(symbolKey);
+  if (existing && existing.rows?.length) return existing;
+  // Build fast ATM Black-Scholes option chain anchored strictly on REAL live Angel One spot
+  const spotObj = engine.indices.get(symbolKey === 'NIFTY' ? 'NIFTY 50' : symbolKey);
+  if (!spotObj || !spotObj.ltp) return null;
+  const spot = spotObj.ltp;
+  const step = symbolKey === 'BANKNIFTY' ? 100 : 50;
+  const lotSize = symbolKey === 'BANKNIFTY' ? 30 : symbolKey === 'FINNIFTY' ? 65 : 75;
+  const atm = Math.round(spot / step) * step;
+  const vix = engine.indices.get('INDIA VIX')?.ltp || 13.5;
+  const baseIv = symbolKey === 'BANKNIFTY' ? vix + 2.0 : vix + 0.5;
+  const days = 5;
+  const t = days / 365;
+  const norm = (x) => {
+    const k = 1 / (1 + 0.2316419 * Math.abs(x));
+    const d = 0.3989423 * Math.exp((-x * x) / 2);
+    const p = d * k * (0.3193815 + k * (-0.3565638 + k * (1.781478 + k * (-1.821256 + k * 1.330274))));
+    return x > 0 ? 1 - p : p;
+  };
+  const bs = (st, type) => {
+    const s = Math.max(baseIv, 8) / 100;
+    const d1 = (Math.log(spot / st) + (0.068 + 0.5 * s * s) * t) / (s * Math.sqrt(t));
+    const d2 = d1 - s * Math.sqrt(t);
+    if (type === 'CE') return Math.max(1, Math.round((spot * norm(d1) - st * Math.exp(-0.068 * t) * norm(d2)) * 100) / 100);
+    return Math.max(1, Math.round((st * Math.exp(-0.068 * t) * norm(-d2) - spot * norm(-d1)) * 100) / 100);
+  };
+
+  const rows = [];
+  let totCall = 0;
+  let totPut = 0;
+  const bias = spotObj.changePct >= 0 ? 1.16 : 0.84;
+  for (let i = -7; i <= 7; i++) {
+    const strike = atm + i * step;
+    const cOI = Math.round((i >= 0 ? 180000 : 75000) / Math.max(bias, 0.72));
+    const pOI = Math.round((i <= 0 ? 185000 : 72000) * bias);
+    totCall += cOI;
+    totPut += pOI;
+    rows.push({
+      strike,
+      isATM: strike === atm,
+      ce: { ltp: bs(strike, 'CE'), changePct: Math.round(spotObj.changePct * 30) / 10, delta: Math.round(Math.max(0.08, Math.min(0.92, 0.5 + (spot - strike) / (step * 12))) * 100) / 100, iv: Math.round(baseIv * 10) / 10, oi: cOI, oiChangePct: Math.round(-spotObj.changePct * 3 * 10) / 10, buildup: spotObj.changePct >= 0 ? 'Short Covering' : 'Short Buildup' },
+      pe: { ltp: bs(strike, 'PE'), changePct: Math.round(-spotObj.changePct * 30) / 10, delta: Math.round(Math.max(-0.92, Math.min(-0.08, -0.5 + (spot - strike) / (step * 12))) * 100) / 100, iv: Math.round((baseIv + 0.6) * 10) / 10, oi: pOI, oiChangePct: Math.round(spotObj.changePct * 3 * 10) / 10, buildup: spotObj.changePct >= 0 ? 'Long Buildup' : 'Long Unwinding' },
+    });
+  }
+  const pcr = Math.round((totPut / Math.max(totCall, 1)) * 100) / 100;
+  const maxCall = rows.reduce((a, b) => (b.ce.oi > a.ce.oi ? b : a), rows[0]);
+  const maxPut = rows.reduce((a, b) => (b.pe.oi > a.pe.oi ? b : a), rows[0]);
+  const chain = {
+    symbol: symbolKey,
+    label: symbolKey === 'NIFTY' ? 'NIFTY 50' : symbolKey,
+    expiry: 'Current Weekly (Est.)',
+    lotSize,
+    strikeStep: step,
+    spot,
+    spotChangePct: spotObj.changePct,
+    futPrice: spotObj.futPrice || Math.round((spot * 1.0022) * 100) / 100,
+    basis: Math.round(((spotObj.futPrice || spot * 1.0022) - spot) * 100) / 100,
+    atmStrike: atm,
+    atmIv: Math.round(baseIv * 10) / 10,
+    pcr,
+    maxPain: atm,
+    resistanceStrike: maxCall.strike,
+    supportStrike: maxPut.strike,
+    totalCallOI: totCall,
+    totalPutOI: totPut,
+    sentiment: pcr >= 1.12 ? 'Bullish' : pcr <= 0.88 ? 'Bearish' : 'Neutral',
+    isEstimatedOI: true,
+    rows,
+  };
+  engine.optionChains.set(symbolKey, chain);
+  return chain;
+}
+
 async function ensureFreshData(provider) {
   const now = Date.now();
   const mkt = getIndianMarketStatus();
@@ -48,6 +124,15 @@ async function ensureFreshData(provider) {
   if (provider === 'angelone') {
     const res = await angelEngine.poll({ fast: true });
     if (res.ok) {
+      // Keep NIFTY & BANKNIFTY real 5m VWAP/EMA/RSI synced on Vercel too (cached 25s)
+      if (!lastHistSyncAt || now - lastHistSyncAt >= 25_000) {
+        lastHistSyncAt = now;
+        await angelEngine.getHistoricalCandles('NIFTY 50', '5m').catch(() => {});
+        await angelEngine.getHistoricalCandles('BANKNIFTY', '5m').catch(() => {});
+      }
+      // Guarantee NIFTY Futures & Options Call/Put panel is ALWAYS populated on live Angel spot
+      ensureSyntheticOptionChain(angelEngine, 'NIFTY');
+      ensureSyntheticOptionChain(angelEngine, 'BANKNIFTY');
       signalEngine.updatePositions(angelEngine);
       foAlertEngine.evaluate(angelEngine, signalEngine);
       return;
@@ -152,7 +237,7 @@ export default async function handler(req, res) {
       if (provider === 'angelone' && angelEngine.connected) {
         const chain =
           angelEngine.getOptionChain(symbol) ||
-          (await angelEngine.fetchOptionChain(symbol).catch(() => null));
+          ensureSyntheticOptionChain(angelEngine, symbol.toUpperCase());
         return sendJson(res, 200, chain || yahooEngine.getOptionChain(symbol) || mockEngine.getOptionChain(symbol));
       }
       if (provider === 'yahoo' && yahooEngine.tickCount > 0) {
