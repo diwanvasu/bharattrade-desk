@@ -300,7 +300,7 @@ function renderFoAlerts(payload) {
 }
 
 function renderTopbar(payload) {
-  const { snapshot, provider, isLiveBroker, providerError, simRunning, tickIntervalMs } = payload;
+  const { snapshot, provider, isLiveBroker, wsConnected, providerError, simRunning, tickIntervalMs } = payload;
   const strip = document.getElementById('ticker-strip');
   strip.innerHTML = snapshot.indices
     .map((idx) => {
@@ -331,9 +331,13 @@ function renderTopbar(payload) {
   const disc = document.getElementById('nav-disclaimer');
   if (provider === 'angelone') {
     if (isLiveBroker) {
-      label.textContent = 'ANGEL ONE LIVE';
+      label.textContent = wsConnected ? 'ANGEL WS LIVE' : 'ANGEL ONE LIVE';
       pill.className = `status-pill ${simRunning ? '' : 'paused'}`;
-      if (disc) disc.innerHTML = '<span class="text-up">LIVE Angel One SmartAPI feed · Personal analytics only</span>';
+      if (disc) {
+        disc.innerHTML = wsConnected
+          ? '<span class="text-up">⚡ REAL-TIME WebSocket Stream (zero delay) · NSE/NFO</span>'
+          : '<span class="text-up">LIVE Angel One SmartAPI feed · Personal analytics only</span>';
+      }
     } else {
       label.textContent = providerError ? 'ANGEL ERROR' : 'ANGEL CONNECTING';
       pill.className = `status-pill ${providerError ? 'offline' : 'paused'}`;
@@ -1809,16 +1813,40 @@ function handleTick(payload) {
   state.payload = payload;
   populateSelectors(payload.snapshot);
   renderTopbar(payload);
+
+  // Instant zero-delay live candlestick tip update straight from SSE/WS ticks!
+  if (state.activeTab === 'overview' && state.candles.length) {
+    const liveObj =
+      payload.snapshot.indices.find((i) => i.symbol === state.selectedChartSymbol) ||
+      payload.snapshot.stocks.find((s) => s.symbol === state.selectedChartSymbol);
+    if (liveObj && liveObj.ltp > 0) {
+      const last = state.candles[state.candles.length - 1];
+      last.close = liveObj.ltp;
+      last.price = liveObj.ltp;
+      if (liveObj.ltp > last.high) last.high = liveObj.ltp;
+      if (liveObj.ltp < last.low) last.low = liveObj.ltp;
+    }
+  }
+
   renderOverview(payload);
   renderPicksView(payload);
   renderFoAlerts(payload);
   renderSignalsView(payload);
   renderPaperView(payload);
 
+  // Throttle heavy historical REST fetches so live WS ticks stay silky smooth
+  const now = Date.now();
   if (state.activeTab === 'overview') {
-    fetchCandles();
+    const gap = payload.wsConnected ? 15_000 : 5_000;
+    if (!state.lastCandleFetchAt || now - state.lastCandleFetchAt >= gap) {
+      state.lastCandleFetchAt = now;
+      fetchCandles();
+    }
   } else if (state.activeTab === 'fno') {
-    fetchOptionChain();
+    if (!state.lastOcFetchAt || now - state.lastOcFetchAt >= 5_000) {
+      state.lastOcFetchAt = now;
+      fetchOptionChain();
+    }
   }
 }
 
@@ -1828,14 +1856,17 @@ function startPolling() {
     state.eventSource.close();
     state.eventSource = null;
   }
-  state.pollTimer = setInterval(async () => {
+  const pollLoop = async () => {
     try {
       const snap = await apiGet('/api/snapshot');
       handleTick(snap);
     } catch {
       // ignore transient error
     }
-  }, 10000);
+    const isLive = Boolean(state.payload?.marketStatus?.isOpen);
+    state.pollTimer = setTimeout(pollLoop, isLive ? 3000 : 25000);
+  };
+  state.pollTimer = setTimeout(pollLoop, 3000);
 }
 
 function connectStream() {

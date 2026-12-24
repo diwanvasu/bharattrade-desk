@@ -36,7 +36,12 @@ function getActiveEngine(provider) {
 async function ensureFreshData(provider) {
   const now = Date.now();
   const mkt = getIndianMarketStatus();
-  const gap = provider === 'angelone' && !mkt.isOpen && angelEngine.tickCount > 0 ? 60_000 : 15_000;
+  const gap =
+    provider === 'angelone'
+      ? mkt.isOpen || mkt.state === 'PRE_OPEN'
+        ? 2_500
+        : 60_000
+      : 5_000;
   if (lastPollAt && now - lastPollAt < gap) return;
   lastPollAt = now;
 
@@ -80,7 +85,7 @@ function buildPayload(provider) {
     providerError:
       provider === 'angelone' ? angelEngine.lastError : provider === 'yahoo' ? yahooEngine.lastError : null,
     simRunning: true,
-    tickIntervalMs: 10000,
+    tickIntervalMs: 3000,
     marketStatus: getIndianMarketStatus(),
     snapshot,
     signals,

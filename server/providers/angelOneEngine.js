@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INDICES, SECTORS, STOCKS, OPTION_CHAIN_SYMBOLS } from '../marketUniverse.js';
+import { AngelSmartWebSocket } from './angelWebSocket.js';
 
 const ANGEL_BASE = 'https://apiconnect.angelone.in';
 const SCRIP_MASTER_URL = 'https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json';
@@ -146,6 +147,13 @@ export class AngelOneEngine {
   constructor() {
     this.jwtToken = null;
     this.refreshToken = null;
+    this.feedToken = null;
+    this.ws = new AngelSmartWebSocket();
+    this.wsConnected = false;
+    this.wsTicks = 0;
+    this.wsReconnectTimer = null;
+    this.wsOnTick = null;
+    this.wsTokenMap = new Map(); // `${exchangeType}:${token}` -> { kind, symbol }
     this.connected = false;
     this.lastError = null;
     this.lastUpdated = 0;
@@ -336,6 +344,7 @@ export class AngelOneEngine {
       if (!overrideCreds || overrideCreds._persistSession) {
         this.jwtToken = data.data.jwtToken;
         this.refreshToken = data.data.refreshToken || null;
+        this.feedToken = data.data.feedToken || null;
         this.connected = true;
         this.lastError = null;
       }
@@ -885,10 +894,121 @@ export class AngelOneEngine {
         this.connected = true;
         return { ok: true, throttled: true };
       }
-      this.connected = false;
+      this.wsConnected = false;
       this.lastError = msg;
       return { ok: false, error: this.lastError };
     }
+  }
+
+  /**
+   * Starts real-time tick-by-tick Angel One SmartWebSocket v2 stream (zero polling delay).
+   */
+  async startWebSocket(onTick) {
+    if (onTick) this.wsOnTick = onTick;
+    if (process.env.VERCEL) return false;
+    if (!this.jwtToken || !this.feedToken) {
+      await this.login().catch(() => {});
+    }
+    if (!this.jwtToken || !this.feedToken) return false;
+
+    const creds = this._getCreds();
+    this.wsTokenMap.clear();
+    const nseTokens = [];
+    const bseTokens = [];
+    const nfoTokens = [];
+
+    for (const [sym, info] of this.idxTokens.entries()) {
+      const exType = info.exchange === 'BSE' ? 3 : 1;
+      if (exType === 3) bseTokens.push(info.token);
+      else nseTokens.push(info.token);
+      this.wsTokenMap.set(`${exType}:${info.token}`, { kind: 'INDEX', symbol: sym });
+    }
+    for (const [sym, info] of this.eqTokens.entries()) {
+      nseTokens.push(info.token);
+      this.wsTokenMap.set(`1:${info.token}`, { kind: 'STOCK', symbol: sym });
+    }
+    for (const [sym, info] of this.futTokens.entries()) {
+      nfoTokens.push(info.token);
+      this.wsTokenMap.set(`2:${info.token}`, { kind: 'FUT', symbol: sym });
+    }
+
+    this.ws.removeAllListeners();
+    this.ws.on('open', () => {
+      this.wsConnected = true;
+      const tokenList = [];
+      if (nseTokens.length) tokenList.push({ exchangeType: 1, tokens: nseTokens });
+      if (bseTokens.length) tokenList.push({ exchangeType: 3, tokens: bseTokens });
+      if (nfoTokens.length) tokenList.push({ exchangeType: 2, tokens: nfoTokens });
+      this.ws.subscribe(tokenList, 1, 'bt_stream_v2');
+    });
+
+    this.ws.on('tick', (t) => {
+      const target = this.wsTokenMap.get(`${t.exchangeType}:${t.token}`);
+      if (!target) return;
+      const ltp = round(t.ltp);
+      this.wsTicks += 1;
+      this.lastUpdated = Date.now();
+      this.connected = true;
+
+      if (target.kind === 'INDEX') {
+        const idx = this.indices.get(target.symbol);
+        if (!idx) return;
+        idx.ltp = ltp;
+        if (idx.high > 0) idx.high = Math.max(idx.high, ltp);
+        if (idx.low > 0) idx.low = Math.min(idx.low, ltp);
+        if (idx.prevClose > 0) {
+          idx.change = round(ltp - idx.prevClose);
+          idx.changePct = round(((ltp - idx.prevClose) / idx.prevClose) * 100, 2);
+        }
+      } else if (target.kind === 'STOCK') {
+        const stk = this.stocks.get(target.symbol);
+        if (!stk) return;
+        stk.ltp = ltp;
+        if (stk.high > 0) stk.high = Math.max(stk.high, ltp);
+        if (stk.low > 0) stk.low = Math.min(stk.low, ltp);
+        if (stk.prevClose > 0) {
+          stk.change = round(ltp - stk.prevClose);
+          stk.changePct = round(((ltp - stk.prevClose) / stk.prevClose) * 100, 2);
+        }
+      } else if (target.kind === 'FUT') {
+        const idxObj = this.indices.get(target.symbol === 'NIFTY' ? 'NIFTY 50' : target.symbol);
+        if (idxObj) idxObj.futPrice = ltp;
+        const stkObj = this.stocks.get(target.symbol);
+        if (stkObj) stkObj.futPrice = ltp;
+      }
+
+      if (this.wsOnTick) this.wsOnTick(target.symbol, ltp);
+    });
+
+    this.ws.on('error', () => {
+      this.wsConnected = false;
+    });
+
+    this.ws.on('close', () => {
+      this.wsConnected = false;
+      if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = setTimeout(() => {
+        if (this.wsOnTick) this.startWebSocket().catch(() => {});
+      }, 5000);
+    });
+
+    this.ws.connect({
+      jwtToken: this.jwtToken,
+      apiKey: creds.apiKey,
+      clientCode: creds.clientCode,
+      feedToken: this.feedToken,
+    });
+    return true;
+  }
+
+  stopWebSocket() {
+    this.wsOnTick = null;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    this.ws.close();
+    this.wsConnected = false;
   }
 
   async fetchOptionChain(symbolKey = 'NIFTY') {

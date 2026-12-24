@@ -113,6 +113,8 @@ function buildPayload() {
   return {
     provider: activeProvider,
     isLiveBroker: (isAngel && angelEngine.connected) || (isYahoo && yahooEngine.connected),
+    wsConnected: isAngel && angelEngine.wsConnected,
+    wsTicks: isAngel ? angelEngine.wsTicks : 0,
     providerError: isAngel ? angelEngine.lastError : isYahoo ? yahooEngine.lastError : null,
     simRunning,
     tickIntervalMs,
@@ -181,6 +183,18 @@ async function runTick() {
   broadcastTick();
 }
 
+let wsBroadcastTimer = null;
+function scheduleWsBroadcast() {
+  if (!sseClients.size || wsBroadcastTimer) return;
+  wsBroadcastTimer = setTimeout(() => {
+    wsBroadcastTimer = null;
+    if (activeProvider === 'angelone') {
+      signalEngine.updatePositions(angelEngine);
+      broadcastTick();
+    }
+  }, 250); // Smooth 4 updates/sec — zero perceptible delay!
+}
+
 function restartTimer() {
   if (timer) clearInterval(timer);
   timer = setInterval(runTick, tickIntervalMs);
@@ -188,7 +202,13 @@ function restartTimer() {
 
 restartTimer();
 if (activeProvider === 'angelone' || activeProvider === 'yahoo') {
-  runTick().catch(() => {});
+  runTick()
+    .then(() => {
+      if (activeProvider === 'angelone') {
+        angelEngine.startWebSocket(scheduleWsBroadcast).catch(() => {});
+      }
+    })
+    .catch(() => {});
 }
 
 function sendJson(res, statusCode, body) {
@@ -265,6 +285,8 @@ const server = http.createServer(async (req, res) => {
         provider: activeProvider,
         liveConnected:
           activeProvider === 'angelone' ? angelEngine.connected : activeProvider === 'yahoo' ? yahooEngine.connected : true,
+        wsConnected: activeProvider === 'angelone' ? angelEngine.wsConnected : false,
+        wsTicks: activeProvider === 'angelone' ? angelEngine.wsTicks : 0,
         uptime: process.uptime(),
       });
     }
@@ -372,6 +394,8 @@ const server = http.createServer(async (req, res) => {
         angelOneStatus: {
           configured: angelEngine.isConfigured(),
           connected: angelEngine.connected,
+          wsConnected: angelEngine.wsConnected,
+          wsTicks: angelEngine.wsTicks,
           clientCode: process.env.ANGEL_CLIENT_CODE || '',
           hasApiKey: Boolean(process.env.ANGEL_API_KEY),
           hasMpin: Boolean(process.env.ANGEL_MPIN),
