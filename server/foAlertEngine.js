@@ -285,15 +285,30 @@ export class FOAlertEngine {
           );
         }
 
-        // Fire-and-forget Telegram alert if configured
+        // Fire-and-forget Telegram alert if configured (rich Futures + Options breakdown!)
+        const basis = analysis.futPrice ? round(analysis.futPrice - analysis.spot, 2) : 0;
+        const futObj = engine.indices?.get(cfg.spotSymbol) || engine.stocks?.get(cfg.spotSymbol);
+        const buildup = futObj?.buildup || 'N/A';
+        const oiChg = futObj?.futOIChangePct ?? 0;
+        const checkLines = analysis.checks
+          .map((ck) => `• ${ck.label}: <b>${ck.status}</b> (${ck.detail})`)
+          .join('\n');
         const tgText =
-          `<b>${analysis.verdict === 'BUY_CE' ? '🟢' : '🔴'} ${analysis.verdictLabel}</b>\n` +
+          `<b>${analysis.verdict === 'BUY_CE' ? '🟢' : '🔴'} ${analysis.key} — ${analysis.verdictLabel}</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
+          `Spot: <b>₹${analysis.spot}</b> (${analysis.spotChangePct >= 0 ? '+' : ''}${analysis.spotChangePct}%)\n` +
+          `Future: <b>₹${analysis.futPrice || analysis.spot}</b> (Basis ${basis >= 0 ? '+' : ''}${basis})\n` +
+          `Futures OI: <b>${buildup}</b> (${oiChg >= 0 ? '+' : ''}${oiChg}%)\n` +
+          `PCR: <b>${analysis.pcr}</b> | Max Pain: <b>${analysis.maxPain}</b>\n` +
+          `Sup: <b>${analysis.support}</b> | Res: <b>${analysis.resistance}</b>\n` +
+          `━━━━━━━━━━━━━━━\n` +
           `Contract: <b>${analysis.contract}</b> (${analysis.expiry})\n` +
-          `Spot: ₹${analysis.spot} | PCR: ${analysis.pcr}\n` +
           `Entry: <b>₹${analysis.entry}</b>\n` +
           `Stop Loss: <b>₹${analysis.stopLoss}</b>\n` +
-          `Target 1: <b>₹${analysis.target1}</b> | T2: ₹${analysis.target2}\n` +
-          `Confidence: ${analysis.score}/100 (${analysis.strength})\n` +
+          `Target 1: <b>₹${analysis.target1}</b> | T2: <b>₹${analysis.target2}</b>\n` +
+          `Risk/Lot: ₹${analysis.riskPerLot} (Lot ${analysis.lotSize})\n` +
+          `Score: <b>${analysis.score}/100 (${analysis.strength})</b>\n\n` +
+          `${checkLines}\n` +
           `<i>Personal analytics — verify risk before placing orders.</i>`;
         this.sendTelegram(tgText).catch(() => {});
       }
@@ -303,6 +318,45 @@ export class FOAlertEngine {
     if (calls.length > 0) this.hasBaseline = true;
 
     return { calls, history: this.history, newAlerts, alertWindowOpen };
+  }
+
+  async sendNiftySnapshot(engine, signalEngine) {
+    const cfg = OPTION_CHAIN_SYMBOLS.find((c) => c.key === 'NIFTY');
+    const riskAmt = signalEngine?.getPortfolioState?.().riskPerTradeAmount || 7500;
+    const analysis = this.analyzeSymbol(cfg, engine, riskAmt);
+    if (!analysis) {
+      throw new Error('NIFTY option chain not loaded yet. Wait a few seconds and retry.');
+    }
+    const idx = engine.indices.get('NIFTY 50');
+    const basis = analysis.futPrice ? round(analysis.futPrice - analysis.spot, 2) : 0;
+    const buildup = idx?.buildup || 'N/A';
+    const oiChg = idx?.futOIChangePct ?? 0;
+    const icon = analysis.verdict === 'BUY_CE' ? '🟢' : analysis.verdict === 'BUY_PE' ? '🔴' : '🟡';
+    const checkLines = analysis.checks
+      .map((ck) => `${ck.status === 'CALL' ? '🟢' : ck.status === 'PUT' ? '🔴' : '🟡'} ${ck.label}: ${ck.detail}`)
+      .join('\n');
+
+    const text =
+      `<b>${icon} NIFTY F&amp;O Live Analysis — ${analysis.verdictLabel}</b>\n` +
+      `Time: ${analysis.updatedAt} IST\n` +
+      `━━━━━━━━━━━━━━━\n` +
+      `<b>FUTURES</b>\n` +
+      `• Spot: <b>₹${analysis.spot}</b> (${analysis.spotChangePct >= 0 ? '+' : ''}${analysis.spotChangePct}%)\n` +
+      `• Future: <b>₹${analysis.futPrice || analysis.spot}</b> (Basis ${basis >= 0 ? '+' : ''}${basis})\n` +
+      `• OI Trend: <b>${buildup}</b> (${oiChg >= 0 ? '+' : ''}${oiChg}%)\n\n` +
+      `<b>OPTIONS (${analysis.expiry})</b>\n` +
+      `• PCR: <b>${analysis.pcr}</b> | Max Pain: <b>${analysis.maxPain}</b>\n` +
+      `• Support (Put Wall): <b>${analysis.support}</b>\n` +
+      `• Resistance (Call Wall): <b>${analysis.resistance}</b>\n` +
+      `• ATM Watch: <b>${analysis.contract}</b>\n` +
+      `• Entry: <b>₹${analysis.entry}</b> | SL: <b>₹${analysis.stopLoss}</b>\n` +
+      `• T1: <b>₹${analysis.target1}</b> | T2: <b>₹${analysis.target2}</b>\n` +
+      `• Score: Bull <b>${analysis.bullScore}</b> vs Bear <b>${analysis.bearScore}</b>\n\n` +
+      `<b>6-Factor Check:</b>\n${checkLines}\n\n` +
+      `<i>${analysis.verdict === 'WAIT' ? 'Sideways/mixed — wait for clean breakout above Resistance or breakdown below Support.' : 'Verify risk & place Stop Loss before entering.'}</i>`;
+
+    const sent = await this.sendTelegram(text, true);
+    return { ok: sent, analysis, text };
   }
 
   triggerTestAlert(signalEngine) {

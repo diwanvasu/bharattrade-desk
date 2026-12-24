@@ -1718,6 +1718,24 @@ function bindEvents() {
     }
   });
 
+  document.getElementById('btn-send-nifty-tg')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-send-nifty-tg');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiPost('/api/fo-alerts/nifty-now', {});
+      toast(
+        res.ok
+          ? `NIFTY F&O (${res.analysis?.verdictLabel}) sent to Telegram!`
+          : 'Generated NIFTY report, check Telegram token/chat ID.',
+        res.ok ? 'up' : 'warn'
+      );
+    } catch (err) {
+      toast(err.message, 'down');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   document.querySelectorAll('#signal-segment-filters .pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('#signal-segment-filters .pill').forEach((b) => b.classList.remove('active'));

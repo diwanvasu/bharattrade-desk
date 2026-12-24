@@ -343,7 +343,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/fo-alerts') {
-      return sendJson(res, 200, latestFoAlerts);
+      return sendJson(res, 200, {
+        ...latestFoAlerts,
+        alertWindowOpen: foAlertEngine.isTelegramWindowOpen(),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/fo-alerts/nifty-now') {
+      const result = await foAlertEngine.sendNiftySnapshot(getActiveEngine(), signalEngine);
+      return sendJson(res, 200, result);
     }
 
     if (req.method === 'POST' && pathname === '/api/fo-alerts/test') {

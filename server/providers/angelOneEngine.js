@@ -503,14 +503,22 @@ export class AngelOneEngine {
         signal: AbortSignal.timeout(12000),
       });
       const data = await res.json().catch(() => ({}));
-      const errCode = String(data?.errorcode || '');
-      if ((res.status === 401 || errCode === 'AG8001' || errCode === 'AB1010') && retry) {
+      const errCode = String(data?.errorcode || data?.errorCode || '');
+      const errMsg = String(data?.message || '');
+      const isAuthErr =
+        res.status === 401 ||
+        errCode === 'AG8001' ||
+        errCode === 'AB1010' ||
+        errCode === 'AB1007' ||
+        /invalid token|token expired|session expired|unauthorized/i.test(errMsg);
+      if (isAuthErr && retry) {
         this.jwtToken = null;
+        await new Promise((r) => setTimeout(r, 1200));
         await this.login();
         return this._fetchQuotes(exchangeTokens, false);
       }
       if (!res.ok || !data?.status) {
-        const msg = data?.message || `Quote API HTTP ${res.status}`;
+        const msg = errMsg || errCode || `Quote API HTTP ${res.status}`;
         if (res.status === 403 || res.status === 429 || /rate|exceed/i.test(msg)) {
           this.cooldownUntil = Date.now() + 60_000;
         }
@@ -616,6 +624,16 @@ export class AngelOneEngine {
     });
 
     const data = await res.json().catch(() => ({}));
+    const hErrCode = String(data?.errorcode || data?.errorCode || '');
+    const hErrMsg = String(data?.message || '');
+    if (
+      res.status === 401 ||
+      hErrCode === 'AG8001' ||
+      hErrCode === 'AB1010' ||
+      /invalid token|token expired|session expired/i.test(hErrMsg)
+    ) {
+      this.jwtToken = null;
+    }
     if (!res.ok || !data?.status || !Array.isArray(data?.data) || !data.data.length) {
       return this.getCandles(symbol);
     }
@@ -812,6 +830,9 @@ export class AngelOneEngine {
       return { ok: true };
     } catch (err) {
       const msg = err.message || 'Angel One polling error';
+      if (/invalid token|token expired|session expired|AG8001|AB1010/i.test(msg)) {
+        this.jwtToken = null;
+      }
       const isRateLimit = /403|429|rate|exceed/i.test(msg);
       if (isRateLimit) {
         this.cooldownUntil = Date.now() + 60_000;
