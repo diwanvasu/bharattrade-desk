@@ -574,16 +574,34 @@ export class AngelOneEngine {
 
     const normTf = String(tf || '5m').toUpperCase();
     const intervalMap = {
-      '1M': { interval: 'ONE_MINUTE', daysBack: 1, ttl: 20_000 },
-      '5M': { interval: 'FIVE_MINUTE', daysBack: 3, ttl: 30_000 },
-      '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 60_000 },
+      '1M': { interval: 'ONE_MINUTE', daysBack: 1, ttl: 12_000 },
+      '5M': { interval: 'FIVE_MINUTE', daysBack: 3, ttl: 20_000 },
+      '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 45_000 },
       '1D': { interval: 'ONE_DAY', daysBack: 120, ttl: 300_000 },
     };
     const cfg = intervalMap[normTf] || intervalMap['5M'];
     const cacheKey = `${symbol}|${normTf}`;
     const cached = this.histCache.get(cacheKey);
+    const liveObj = this.indices.get(symbol) || this.stocks.get(symbol);
+    const liveLtp = liveObj?.ltp > 0 ? liveObj.ltp : 0;
+
+    // Overlay real-time LTP onto the rightmost candle so the chart ALWAYS ticks live!
+    const applyLiveTip = (bars) => {
+      if (!bars || !bars.length || !liveLtp) return bars;
+      const cloned = bars.map((b, i) => (i === bars.length - 1 ? { ...b } : b));
+      const last = cloned[cloned.length - 1];
+      last.close = round(liveLtp);
+      last.price = round(liveLtp);
+      last.high = round(Math.max(last.high, liveLtp));
+      last.low = round(Math.min(last.low, liveLtp));
+      const closes = cloned.map((b) => b.close);
+      last.ema9 = calcEMA(closes, 9);
+      last.ema20 = calcEMA(closes, 20);
+      return cloned;
+    };
+
     if (cached && Date.now() - cached.fetchedAt < cfg.ttl) {
-      return cached.candles;
+      return applyLiveTip(cached.candles);
     }
 
     const idxInfo = this.idxTokens.get(symbol);
@@ -674,7 +692,18 @@ export class AngelOneEngine {
     });
 
     this.histCache.set(cacheKey, { fetchedAt: Date.now(), candles: out });
-    return out;
+
+    // Sync real intraday indicators (VWAP, EMA9, EMA20, RSI) onto the live index/stock object
+    if (normTf === '5M' && liveObj && out.length >= 15) {
+      const lastBar = out[out.length - 1];
+      const allCloses = out.map((b) => b.close);
+      if (lastBar.vwap > 0) liveObj.vwap = lastBar.vwap;
+      liveObj.ema9 = calcEMA(allCloses, 9);
+      liveObj.ema20 = calcEMA(allCloses, 20);
+      liveObj.rsi = calcRSI(allCloses, 14);
+    }
+
+    return applyLiveTip(out);
   }
 
   async poll(opts = {}) {
@@ -822,6 +851,15 @@ export class AngelOneEngine {
         await new Promise((r) => setTimeout(r, 1200));
         const ocSym = this.tickCount % 2 === 1 ? 'NIFTY' : 'BANKNIFTY';
         await this.fetchOptionChain(ocSym).catch(() => {});
+
+        // Keep NIFTY 50 & BANKNIFTY real 5m VWAP/EMA/RSI synced (avoids flat RSI=50 on fresh restarts!)
+        if (this.tickCount % 3 === 1) {
+          await new Promise((r) => setTimeout(r, 400));
+          await this.getHistoricalCandles('NIFTY 50', '5m').catch(() => {});
+        } else if (this.tickCount % 3 === 2) {
+          await new Promise((r) => setTimeout(r, 400));
+          await this.getHistoricalCandles('BANKNIFTY', '5m').catch(() => {});
+        }
       }
 
       this.connected = true;

@@ -399,7 +399,7 @@ function renderOverview(payload) {
     chgEl.textContent = `${activeObj.changePct >= 0 ? '+' : ''}${fmtINR(activeObj.change)} (${activeObj.changePct >= 0 ? '+' : ''}${activeObj.changePct}%)`;
     chgEl.className = `change-chip mono ${activeObj.changePct >= 0 ? 'up' : 'down'}`;
     document.getElementById('chart-symbol-meta').textContent =
-      `VWAP ₹${fmtINR(activeObj.vwap)} · EMA20 ₹${fmtINR(activeObj.ema20)} · RSI(14) ${activeObj.rsi} · High ₹${fmtINR(activeObj.high)} / Low ₹${fmtINR(activeObj.low)}`;
+      `VWAP ₹${fmtINR(activeObj.vwap)} · EMA9 ₹${fmtINR(activeObj.ema9 || activeObj.ema20)} · EMA20 ₹${fmtINR(activeObj.ema20)} · RSI(14) ${activeObj.rsi} · High ₹${fmtINR(activeObj.high)} / Low ₹${fmtINR(activeObj.low)} · Updated ${new Date(snapshot.timestamp || Date.now()).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST`;
   }
 
   // Sector bars
