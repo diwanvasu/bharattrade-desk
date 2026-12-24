@@ -701,6 +701,7 @@ export class AngelOneEngine {
       liveObj.ema9 = calcEMA(allCloses, 9);
       liveObj.ema20 = calcEMA(allCloses, 20);
       liveObj.rsi = calcRSI(allCloses, 14);
+      liveObj._histSynced = true;
     }
 
     return applyLiveTip(out);
@@ -764,13 +765,16 @@ export class AngelOneEngine {
           idx.prevClose = close;
           idx.change = change;
           idx.changePct = changePct;
-          idx.vwap = vwap;
           idx.volume = vol;
           const ind = this._appendCandle(idx.symbol, ltp, vwap, Math.max(0, vol - prevVol), now);
-          if (ind) {
-            idx.ema9 = ind.ema9;
-            idx.ema20 = ind.ema20;
-            idx.rsi = ind.rsi;
+          // Only overwrite indicators from tick buffer if real 5m historical candles haven't synced yet
+          if (!idx._histSynced) {
+            idx.vwap = vwap;
+            if (ind) {
+              idx.ema9 = ind.ema9;
+              idx.ema20 = ind.ema20;
+              idx.rsi = ind.rsi;
+            }
           }
           idx.atr = round(Math.max(ltp * 0.004, (high - low) / 2.2));
         } else if (target.kind === 'STOCK') {
