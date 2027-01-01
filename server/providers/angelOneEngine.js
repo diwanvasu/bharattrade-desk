@@ -602,10 +602,10 @@ export class AngelOneEngine {
 
     const normTf = String(tf || '5m').toUpperCase();
     const intervalMap = {
-      '1M': { interval: 'ONE_MINUTE', daysBack: 1, ttl: 12_000 },
-      '5M': { interval: 'FIVE_MINUTE', daysBack: 3, ttl: 20_000 },
-      '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 45_000 },
-      '1D': { interval: 'ONE_DAY', daysBack: 120, ttl: 300_000 },
+      '1M': { interval: 'ONE_MINUTE', daysBack: 2, ttl: 10_000, stepMs: 60_000 },
+      '5M': { interval: 'FIVE_MINUTE', daysBack: 3, ttl: 15_000, stepMs: 300_000 },
+      '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 30_000, stepMs: 900_000 },
+      '1D': { interval: 'ONE_DAY', daysBack: 120, ttl: 300_000, stepMs: 86_400_000 },
     };
     const baseCfg = intervalMap[normTf] || intervalMap['5M'];
     const isBacktest = Boolean(daysBackOverride && daysBackOverride > baseCfg.daysBack);
@@ -619,11 +619,46 @@ export class AngelOneEngine {
     const liveObj = this.indices.get(symbol) || this.stocks.get(symbol);
     const liveLtp = liveObj?.ltp > 0 ? liveObj.ltp : 0;
 
-    // Overlay real-time LTP onto the rightmost candle so the chart ALWAYS ticks live!
+    // Overlay real-time LTP onto the rightmost candle AND roll a fresh IST bucket when crossing 1m/5m/15m boundaries!
     const applyLiveTip = (bars) => {
       if (!bars || !bars.length || !liveLtp) return bars;
       const cloned = bars.map((b, i) => (i === bars.length - 1 ? { ...b } : b));
-      const last = cloned[cloned.length - 1];
+      let last = cloned[cloned.length - 1];
+      if (!isBacktest && normTf !== '1D' && baseCfg.stepMs) {
+        const nowMs = Date.now();
+        const istParts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).formatToParts(new Date(nowMs));
+        const hm = {};
+        for (const p of istParts) hm[p.type] = p.value;
+        const minsNow = Number(hm.hour || 0) * 60 + Number(hm.minute || 0);
+        const bucketMs = Math.floor(nowMs / baseCfg.stepMs) * baseCfg.stepMs;
+        if (minsNow >= 9 * 60 + 15 && minsNow <= 15 * 60 + 30 && bucketMs > last.t && bucketMs - last.t <= baseCfg.stepMs * 3) {
+          const tsLabel = new Date(bucketMs).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            timeZone: 'Asia/Kolkata',
+          });
+          last = {
+            t: bucketMs,
+            time: tsLabel,
+            open: round(last.close),
+            high: round(Math.max(last.close, liveLtp)),
+            low: round(Math.min(last.close, liveLtp)),
+            close: round(liveLtp),
+            price: round(liveLtp),
+            vwap: last.vwap || round(liveLtp),
+            ema9: last.ema9 || round(liveLtp),
+            ema20: last.ema20 || round(liveLtp),
+            volume: 0,
+          };
+          cloned.push(last);
+        }
+      }
       last.close = round(liveLtp);
       last.price = round(liveLtp);
       last.high = round(Math.max(last.high, liveLtp));
@@ -687,7 +722,9 @@ export class AngelOneEngine {
       this.jwtToken = null;
     }
     if (!res.ok || !data?.status || !Array.isArray(data?.data) || !data.data.length) {
-      return this.getCandles(symbol);
+      // NEVER replace real historical candles with 3-second poll ticks! Return stale cache + live LTP tip instead.
+      if (cached?.candles?.length) return applyLiveTip(cached.candles);
+      return [];
     }
 
     // Filter out bogus Angel One post-close prints (e.g., 15:35 settlement ticks outside 09:15–15:30 IST)
@@ -714,13 +751,14 @@ export class AngelOneEngine {
             return mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30;
           });
 
-    // For live intraday chart (not backtest), keep ONLY today's clean session when >= 8 bars exist (removes ugly overnight gap!)
-    let selectedRaw = isBacktest ? cleanedRaw.slice(-2200) : cleanedRaw.slice(-90);
-    if (!isBacktest && (normTf === '1M' || normTf === '5M') && cleanedRaw.length) {
+    // For live intraday chart (not backtest), keep ONLY today's clean session when enough bars exist (removes ugly overnight gap!)
+    let selectedRaw = isBacktest ? cleanedRaw.slice(-2200) : cleanedRaw.slice(-120);
+    if (!isBacktest && (normTf === '1M' || normTf === '5M' || normTf === '15M') && cleanedRaw.length) {
       const todayKey = getIstMeta(new Date()).dateKey;
       const todayOnly = cleanedRaw.filter((row) => getIstMeta(new Date(row[0])).dateKey === todayKey);
-      if (todayOnly.length >= 8) {
-        selectedRaw = todayOnly;
+      const minBars = normTf === '15M' ? 5 : 8;
+      if (todayOnly.length >= minBars) {
+        selectedRaw = normTf === '1M' ? todayOnly.slice(-120) : todayOnly;
       }
     }
 

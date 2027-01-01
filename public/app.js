@@ -1,4 +1,4 @@
-import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=17';
+import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=18';
 
 const state = {
   activeTab: 'overview',
@@ -1921,11 +1921,26 @@ function updateTvLivePricePill() {
 
 async function fetchCandles() {
   try {
+    const reqSym = state.selectedChartSymbol;
+    const reqTf = state.chartTimeframe;
     const data = await apiGet(
-      `/api/candles?symbol=${encodeURIComponent(state.selectedChartSymbol)}&tf=${encodeURIComponent(state.chartTimeframe)}`
+      `/api/candles?symbol=${encodeURIComponent(reqSym)}&tf=${encodeURIComponent(reqTf)}`
     );
-    state.candles = data.candles || [];
-    state.chartMeta = data;
+    // Ignore late responses if user switched symbol/timeframe mid-flight
+    if (reqSym !== state.selectedChartSymbol || reqTf !== state.chartTimeframe) return;
+    const incoming = Array.isArray(data.candles) ? data.candles : [];
+    const looksLikeSecondsTick =
+      incoming.length > 0 && /^\d{2}:\d{2}:\d{2}$/.test(String(incoming[0]?.time || ''));
+    // Guard: never overwrite clean intraday candles with empty or 3-second tick fallback arrays
+    if (incoming.length > 0 && !looksLikeSecondsTick) {
+      state.candles = incoming;
+      state.chartMeta = data;
+    } else if (!state.candles.length && incoming.length > 0) {
+      state.candles = incoming;
+      state.chartMeta = data;
+    } else if (state.candles.length && !incoming.length) {
+      // keep existing clean chart and let live tip continue ticking smoothly
+    }
 
     const srcBadge = document.getElementById('chart-source-badge');
     if (srcBadge) {
@@ -2380,13 +2395,41 @@ function handleTick(payload) {
   populateSelectors(payload.snapshot);
   renderTopbar(payload);
 
-  // Instant zero-delay live candlestick tip update straight from SSE/WS ticks!
+  // Instant zero-delay live candlestick tip + exact IST candle-bucket rollover from 3s ticks!
   if (state.activeTab === 'overview' && state.candles.length) {
     const liveObj =
       payload.snapshot.indices.find((i) => i.symbol === state.selectedChartSymbol) ||
       payload.snapshot.stocks.find((s) => s.symbol === state.selectedChartSymbol);
     if (liveObj && liveObj.ltp > 0) {
-      const last = state.candles[state.candles.length - 1];
+      let last = state.candles[state.candles.length - 1];
+      const tfMsMap = { '1m': 60_000, '5m': 300_000, '15m': 900_000 };
+      const stepMs = tfMsMap[state.chartTimeframe];
+      if (stepMs && last.t && payload.marketStatus?.isOpen) {
+        const nowMs = Date.now();
+        const bucketMs = Math.floor(nowMs / stepMs) * stepMs;
+        if (bucketMs > last.t && bucketMs - last.t <= stepMs * 3) {
+          const tsLabel = new Date(bucketMs).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            timeZone: 'Asia/Kolkata',
+          });
+          last = {
+            t: bucketMs,
+            time: tsLabel,
+            open: last.close,
+            high: Math.max(last.close, liveObj.ltp),
+            low: Math.min(last.close, liveObj.ltp),
+            close: liveObj.ltp,
+            price: liveObj.ltp,
+            vwap: last.vwap || liveObj.ltp,
+            ema9: last.ema9 || liveObj.ltp,
+            ema20: last.ema20 || liveObj.ltp,
+            volume: 0,
+          };
+          state.candles.push(last);
+        }
+      }
       last.close = liveObj.ltp;
       last.price = liveObj.ltp;
       if (liveObj.ltp > last.high) last.high = liveObj.ltp;
@@ -2403,7 +2446,7 @@ function handleTick(payload) {
   // Throttle heavy historical REST fetches so live WS ticks stay silky smooth
   const now = Date.now();
   if (state.activeTab === 'overview') {
-    const gap = payload.wsConnected ? 15_000 : 5_000;
+    const gap = payload.wsConnected ? 15_000 : state.chartTimeframe === '1m' ? 10_000 : state.chartTimeframe === '15m' ? 25_000 : 12_000;
     if (!state.lastCandleFetchAt || now - state.lastCandleFetchAt >= gap) {
       state.lastCandleFetchAt = now;
       fetchCandles();
