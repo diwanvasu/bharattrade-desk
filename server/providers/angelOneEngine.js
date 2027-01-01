@@ -189,6 +189,8 @@ export class AngelOneEngine {
     this.baselineFutOI = new Map();
     this.baselineOptOI = new Map();
     this.histCache = new Map(); // `${symbol}|${tf}` -> { fetchedAt, candles }
+    this.optTokenCache = new Map(); // tradingsymbol -> { token, tradingsymbol, expiryLabel } | { missing: true }
+    this.optQuoteCache = new Map(); // tradingsymbol -> { fetchedAt, quote }
     this.cooldownUntil = 0;
 
     this._initEmptyState();
@@ -1245,6 +1247,125 @@ export class AngelOneEngine {
       });
     }
     return list.sort((a, b) => Math.abs(b.oiChangePct) - Math.abs(a.oiChangePct));
+  }
+
+  getNextWeeklyExpiryIST(nowMs = Date.now(), daysShift = 0) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(nowMs));
+    const m = {};
+    for (const p of parts) m[p.type] = p.value;
+    const istMidnightUtc = Date.UTC(Number(m.year), Number(m.month) - 1, Number(m.day));
+    const istDay = new Date(istMidnightUtc).getUTCDay(); // 0=Sun, 2=Tue
+    const istMins = Number(m.hour || 0) * 60 + Number(m.minute || 0);
+    // NSE NIFTY 50 weekly expiry is every Tuesday (shifted from Thursday in Sep 2025)
+    let daysAhead = (2 - istDay + 7) % 7;
+    if (daysAhead === 0 && istMins >= 15 * 60 + 30) daysAhead = 7;
+    const targetMs = istMidnightUtc + (daysAhead + daysShift) * 86_400_000;
+    const dt = new Date(targetMs);
+    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    const mon = months[dt.getUTCMonth()];
+    const yy = String(dt.getUTCFullYear()).slice(-2);
+    const exactDays = Math.max(0.35, daysAhead + daysShift + Math.max(0, (15 * 60 + 30 - istMins) / 1440));
+    return {
+      code: `${dd}${mon}${yy}`,
+      label: `${dd} ${mon} ${dt.getUTCFullYear()}`,
+      daysToExpiry: round(exactDays, 2),
+    };
+  }
+
+  async getLiveOptionQuote(underlying = 'NIFTY', strike, optionType = 'CE') {
+    if (!this.jwtToken) return null;
+    const normStrike = Math.round(Number(strike));
+    const normType = String(optionType || 'CE').toUpperCase() === 'PE' ? 'PE' : 'CE';
+    if (!Number.isFinite(normStrike) || normStrike <= 0) return null;
+
+    const exp = this.getNextWeeklyExpiryIST(Date.now(), 0);
+    const cacheKey = `${underlying}:${exp.code}:${normStrike}:${normType}`;
+    const cachedQ = this.optQuoteCache.get(cacheKey);
+    if (cachedQ && Date.now() - cachedQ.fetchedAt < 18_000) return cachedQ.quote;
+
+    try {
+      // Check loaded Scrip Master first (Docker mode)
+      let tokenInfo = null;
+      const meta = this.optMeta.get(underlying);
+      const fromMeta = meta?.strikes?.get(normStrike)?.[normType];
+      if (fromMeta?.token) {
+        tokenInfo = {
+          token: fromMeta.token,
+          tradingsymbol: fromMeta.tradingsymbol || `${underlying}${exp.code}${normStrike}${normType}`,
+          expiryLabel: meta.expiry || exp.label,
+        };
+      }
+
+      // Fast Vercel mode: resolve exact option token via Angel One searchScrip (zero 35MB download)
+      if (!tokenInfo) {
+        const creds = this._getCreds();
+        const trySymbols = [
+          { sym: `${underlying}${exp.code}${normStrike}${normType}`, label: exp.label },
+          // Fallback to Monday if Tuesday is a trading holiday
+          { sym: `${underlying}${this.getNextWeeklyExpiryIST(Date.now(), -1).code}${normStrike}${normType}`, label: this.getNextWeeklyExpiryIST(Date.now(), -1).label },
+        ];
+        for (const cand of trySymbols) {
+          const hit = this.optTokenCache.get(cand.sym);
+          if (hit?.token) {
+            tokenInfo = hit;
+            break;
+          }
+          if (hit?.missing) continue;
+          const r = await fetch(`${ANGEL_BASE}/rest/secure/angelbroking/order/v1/searchScrip`, {
+            method: 'POST',
+            headers: this._baseHeaders(creds, true),
+            body: JSON.stringify({ exchange: 'NFO', searchscrip: cand.sym }),
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!r.ok) continue;
+          const j = await r.json();
+          const row = Array.isArray(j?.data)
+            ? j.data.find((x) => x.tradingsymbol === cand.sym) || j.data[0]
+            : null;
+          if (row?.symboltoken) {
+            tokenInfo = {
+              token: String(row.symboltoken),
+              tradingsymbol: row.tradingsymbol || cand.sym,
+              expiryLabel: cand.label,
+            };
+            this.optTokenCache.set(cand.sym, tokenInfo);
+            break;
+          }
+          this.optTokenCache.set(cand.sym, { missing: true });
+        }
+      }
+
+      if (!tokenInfo?.token) return null;
+      const quotes = await this._fetchQuotes({ NSE: [], BSE: [], NFO: [tokenInfo.token] });
+      const q = quotes.find((x) => String(x.symbolToken) === String(tokenInfo.token));
+      if (!q || !Number(q.ltp)) return null;
+
+      const out = {
+        ltp: round(q.ltp),
+        open: round(q.open || q.ltp),
+        high: round(q.high || q.ltp),
+        low: round(q.low || q.ltp),
+        close: round(q.close || q.ltp),
+        oi: Number(q.opnInterest) || 0,
+        tradingsymbol: tokenInfo.tradingsymbol,
+        expiryLabel: tokenInfo.expiryLabel,
+        token: tokenInfo.token,
+        isLive: true,
+      };
+      this.optQuoteCache.set(cacheKey, { fetchedAt: Date.now(), quote: out });
+      return out;
+    } catch {
+      return null;
+    }
   }
 
   getSnapshot() {

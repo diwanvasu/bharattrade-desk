@@ -38,18 +38,32 @@ function getActiveEngine(provider) {
 let lastHistSyncAt = 0;
 
 function ensureSyntheticOptionChain(engine, symbolKey = 'NIFTY') {
-  const existing = engine.getOptionChain(symbolKey);
-  if (existing && existing.rows?.length) return existing;
-  // Build fast ATM Black-Scholes option chain anchored strictly on REAL live Angel One spot
   const spotObj = engine.indices.get(symbolKey === 'NIFTY' ? 'NIFTY 50' : symbolKey);
   if (!spotObj || !spotObj.ltp) return null;
   const spot = spotObj.ltp;
+  const existing = engine.getOptionChain(symbolKey);
+  // Keep synthetic chain fresh! Rebuild whenever spot moves >= 5 pts or older than 20s (never freeze on old strike!)
+  if (
+    existing &&
+    existing.rows?.length &&
+    !existing.isLiveNfo &&
+    Date.now() - (existing._builtAt || 0) < 20_000 &&
+    Math.abs((existing.spot || 0) - spot) < 5
+  ) {
+    return existing;
+  }
+  if (existing?.isLiveNfo && existing.rows?.length) return existing;
+
   const step = symbolKey === 'BANKNIFTY' ? 100 : 50;
   const lotSize = symbolKey === 'BANKNIFTY' ? 30 : symbolKey === 'FINNIFTY' ? 65 : 75;
   const atm = Math.round(spot / step) * step;
   const vix = engine.indices.get('INDIA VIX')?.ltp || 13.5;
   const baseIv = symbolKey === 'BANKNIFTY' ? vix + 2.0 : vix + 0.5;
-  const days = 5;
+  const exp =
+    typeof engine.getNextWeeklyExpiryIST === 'function'
+      ? engine.getNextWeeklyExpiryIST(Date.now(), 0)
+      : { label: 'Weekly (Est.)', daysToExpiry: 4 };
+  const days = Math.max(0.35, exp.daysToExpiry || 4);
   const t = days / 365;
   const norm = (x) => {
     const k = 1 / (1 + 0.2316419 * Math.abs(x));
@@ -88,7 +102,8 @@ function ensureSyntheticOptionChain(engine, symbolKey = 'NIFTY') {
   const chain = {
     symbol: symbolKey,
     label: symbolKey === 'NIFTY' ? 'NIFTY 50' : symbolKey,
-    expiry: 'Current Weekly (Est.)',
+    expiry: `${exp.label} (Est.)`,
+    _builtAt: Date.now(),
     lotSize,
     strikeStep: step,
     spot,
@@ -136,14 +151,21 @@ async function ensureFreshData(provider) {
       ensureSyntheticOptionChain(angelEngine, 'NIFTY');
       ensureSyntheticOptionChain(angelEngine, 'BANKNIFTY');
 
-      // Compute institutional CPR + Supertrend(10,3) + ADX(14) + VWAP + PDH/PDL signal from real 5m candles
+      // Compute institutional Strict 6-Gate signal from real 5m candles + real live Angel One NFO option LTP
       if (!cachedProNifty || !lastProNiftyAt || now - lastProNiftyAt >= 20_000) {
         lastProNiftyAt = now;
         const bars5d = await angelEngine.getHistoricalCandles('NIFTY 50', '5m', 5).catch(() => []);
         const spot = angelEngine.indices.get('NIFTY 50')?.ltp || 0;
         const oc = angelEngine.getOptionChain('NIFTY');
-        const computed = analyzeProNifty(bars5d, spot, oc, 75);
-        if (computed) cachedProNifty = computed;
+        const preliminary = analyzeProNifty(bars5d, spot, oc, 75, null);
+        if (preliminary) {
+          const liveOptQuote = await angelEngine
+            .getLiveOptionQuote('NIFTY', preliminary.strike, preliminary.optionType)
+            .catch(() => null);
+          cachedProNifty = liveOptQuote
+            ? analyzeProNifty(bars5d, spot, oc, 75, liveOptQuote)
+            : preliminary;
+        }
       } else {
         const liveSpot = angelEngine.indices.get('NIFTY 50')?.ltp;
         if (liveSpot > 0) cachedProNifty.spot = liveSpot;

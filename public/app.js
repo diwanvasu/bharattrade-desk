@@ -484,13 +484,13 @@ function renderNiftyHero(payload) {
     <div class="hero-mid">
       <div class="hero-stat"><div class="level-label">Spot</div><div class="level-val">₹${fmtINR(nifty.spot)}</div></div>
       <div class="hero-stat"><div class="level-label">Supertrend (Index SL)</div><div class="level-val ${pro?.supertrend?.trend === 'GREEN' ? 'text-up' : 'text-down'}">${pro ? `${pro.supertrend.trend} ₹${fmtINR(pro.supertrend.value, 0)}` : `₹${fmtINR(nifty.futPrice || nifty.spot, 0)}`}</div></div>
-      <div class="hero-stat"><div class="level-label">Entry (Option)</div><div class="level-val">₹${fmtINR(nifty.entry)}</div></div>
-      <div class="hero-stat"><div class="level-label">SL (Tight 12%)</div><div class="level-val text-down">₹${fmtINR(nifty.stopLoss)}</div></div>
-      <div class="hero-stat"><div class="level-label">Target 1 / T2</div><div class="level-val text-up">₹${fmtINR(nifty.target1)} <span class="text-muted" style="font-size:10.5px;">/ ₹${fmtINR(nifty.target2, 0)}</span></div></div>
+      <div class="hero-stat"><div class="level-label">Entry (${pro ? (pro.isEstimatedOpt ? 'Est. Opt' : 'LIVE Opt') : 'Option'})</div><div class="level-val">₹${fmtINR(nifty.entry)}</div></div>
+      <div class="hero-stat"><div class="level-label">SL (Index ${pro?.indexSl ? `₹${fmtINR(pro.indexSl, 0)}` : 'Tight'})</div><div class="level-val text-down">₹${fmtINR(nifty.stopLoss)}</div></div>
+      <div class="hero-stat"><div class="level-label">T1 / T2 (${pro?.indexTarget1Label || 'Chart'})</div><div class="level-val text-up">₹${fmtINR(nifty.target1)} <span class="text-muted" style="font-size:10.5px;">/ ₹${fmtINR(nifty.target2, 0)}</span></div></div>
       <div class="hero-stat"><div class="level-label">PDH / PDL</div><div class="level-val" style="font-size:11.5px;">${lv.pdh ? `${fmtINR(lv.pdh, 0)} / ${fmtINR(lv.pdl, 0)}` : `${nifty.pcr} / ${nifty.maxPain}`}</div></div>
       <div class="hero-stat"><div class="level-label">CPR (TC / BC)</div><div class="level-val" style="font-size:11.5px;">${lv.tc ? `${fmtINR(lv.tc, 0)} / ${fmtINR(lv.bc, 0)}` : `₹${fmtINR(nifty.riskPerLot, 0)}`}</div></div>
     </div>
-    ${pro?.itmTip ? `<div class="text-secondary" style="font-size:11.5px;margin-top:8px;">💡 <b>${isWait ? 'Status' : 'Option Tip'}:</b> ${pro.itmTip} · <b>Day Regime:</b> ${lv.cprRegime} (${lv.cprWidthPct}%) · <b>Risk/Lot:</b> ₹${fmtINR(nifty.riskPerLot, 0)}</div>` : ''}
+    ${pro?.itmTip ? `<div class="text-secondary" style="font-size:11.5px;margin-top:8px;">💡 <b>${isWait ? 'Status' : 'Option Tip'}:</b> ${pro.itmTip} · <b>${pro.isEstimatedOpt ? '<span class="text-warn">EST. OPT LTP</span>' : '<span class="text-up">LIVE ANGEL OPT LTP</span>'}</b> · <b>Chart T1:</b> ${pro.indexTarget1Label || ''} ₹${fmtINR(pro.indexTarget1, 0)} | <b>T2:</b> ${pro.indexTarget2Label || ''} ₹${fmtINR(pro.indexTarget2, 0)} · <b>Risk/Lot:</b> ₹${fmtINR(nifty.riskPerLot, 0)}</div>` : ''}
     ${
       isWait && pro?.blockReasons?.length
         ? `<div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:8px 10px;font-size:11.5px;color:#fde68a;margin-top:8px;">
@@ -605,28 +605,32 @@ function renderNiftySideAlert(nifty, pro) {
 
     <div class="side-price-grid">
       <div class="side-price-box">
-        <div class="lvl">Kitne Pe Lena (Entry)</div>
+        <div class="lvl">Entry (${pro ? (pro.isEstimatedOpt ? 'Est. Opt' : 'LIVE Opt') : 'Opt'})</div>
         <div class="val">₹${fmtINR(nifty.entry)}</div>
       </div>
       <div class="side-price-box">
-        <div class="lvl">Stop Loss (Tight 12%)</div>
+        <div class="lvl">SL (Idx ₹${pro?.indexSl ? fmtINR(pro.indexSl, 0) : '--'})</div>
         <div class="val text-down">₹${fmtINR(nifty.stopLoss)}</div>
       </div>
       <div class="side-price-box">
-        <div class="lvl">Target 1 (1:1.5)</div>
+        <div class="lvl">T1 (${pro?.indexTarget1Label || 'Chart'} ₹${pro?.indexTarget1 ? fmtINR(pro.indexTarget1, 0) : '--'} · 1:${pro?.rr1 || '--'})</div>
         <div class="val text-up">₹${fmtINR(nifty.target1)}</div>
       </div>
       <div class="side-price-box">
-        <div class="lvl">Target 2 (1:2.2)</div>
+        <div class="lvl">T2 (${pro?.indexTarget2Label || 'Chart'} ₹${pro?.indexTarget2 ? fmtINR(pro.indexTarget2, 0) : '--'} · 1:${pro?.rr2 || '--'})</div>
         <div class="val text-up">₹${fmtINR(nifty.target2)}</div>
       </div>
     </div>
 
     <div class="text-secondary mono" style="font-size:11px;">
       Risk/Lot: <b class="text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</b> (${pro?.optRiskPts ? `${pro.optRiskPts} pts SL` : 'tight SL'})
-      ${pro?.indexSl ? ` · Index SL: <b>₹${fmtINR(pro.indexSl, 0)}</b> (${pro.indexRiskPts || '--'} pts)` : ''}
+      ${pro?.indexSl ? ` · Idx Risk: <b>${pro.indexRiskPts || '--'} pts</b> · Δ ${pro.delta || 0.52}` : ''}
     </div>
-    ${pro?.isEstimatedOpt ? `<div class="text-muted" style="font-size:10.3px;">*Option premium est. on live Angel spot — confirm exact LTP in Angel One app.</div>` : ''}
+    ${
+      pro?.isEstimatedOpt
+        ? `<div class="text-warn" style="font-size:10.3px;">⚠️ Option premium EST. (Black-Scholes on live spot) — exact LTP Angel One app mein check karein.</div>`
+        : `<div class="text-up" style="font-size:10.3px;">✅ Live Angel One NFO Option LTP · Chart-linked Δ targets (${pro?.expiry || 'Weekly'})</div>`
+    }
 
     <div class="side-reasons">
       ${(nifty.checks || [])

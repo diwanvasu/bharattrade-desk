@@ -116,7 +116,7 @@ export function calcADX(bars, period = 14) {
   return { adx: round(adx, 1), plusDI: round(lastPlusDI, 1), minusDI: round(lastMinusDI, 1) };
 }
 
-export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize = 75) {
+export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize = 75, liveOptQuote = null) {
   if (!Array.isArray(rawBars) || rawBars.length < 25) return null;
 
   const bars = rawBars
@@ -254,17 +254,73 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
       : round(Math.min(rawIdxSl, spot + maxIndexRisk));
   const indexRiskPts = round(Math.abs(spot - tightIndexSl), 1);
 
+  // Compute S2/R2 for multi-level chart targets
+  const rangePrev = Math.max(pdh - pdl, 40);
+  const r2 = round(p + rangePrev);
+  const s2 = round(p - rangePrev);
+
   const step = 50;
   const atm = Math.round(spot / step) * step;
   const strike = optionType === 'CE' ? atm - step : atm + step;
   const row = optionChain?.rows?.find((r) => r.strike === atm) || optionChain?.rows?.find((r) => r.strike === strike);
-  const optLtp = row ? (optionType === 'CE' ? row.ce.ltp : row.pe.ltp) : 145;
+  const hasLiveOpt = Boolean(liveOptQuote && Number(liveOptQuote.ltp) > 0);
+  const optLtp = hasLiveOpt ? Number(liveOptQuote.ltp) : row ? (optionType === 'CE' ? row.ce.ltp : row.pe.ltp) : 145;
   const entry = round(optLtp);
-  const optRisk = Math.max(8, Math.min(22, round(entry * 0.12)));
+  const rowDelta = row ? Math.abs(Number(optionType === 'CE' ? row.ce.delta : row.pe.delta) || 0.52) : 0.52;
+  const delta = Math.max(0.42, Math.min(0.65, rowDelta));
+
+  // Structure-based Index Targets directly from chart levels (P, TC/BC, PDH/PDL, R1/S1, R2/S2)
+  let indexTarget1Obj;
+  let indexTarget2Obj;
+  if (optionType === 'CE') {
+    const ups = [
+      { label: 'P', val: p },
+      { label: 'TC', val: tc },
+      { label: 'PDH', val: pdh },
+      { label: 'R1', val: r1 },
+      { label: 'R2', val: r2 },
+    ]
+      .filter((lv) => lv.val >= spot + 25)
+      .sort((a, b) => a.val - b.val);
+    indexTarget1Obj = ups[0] || { label: '1.8R', val: round(spot + Math.max(indexRiskPts * 1.8, 50)) };
+    indexTarget2Obj = ups.find((lv) => lv.val >= indexTarget1Obj.val + 30) || {
+      label: '3.0R',
+      val: round(Math.max(indexTarget1Obj.val + 45, spot + Math.max(indexRiskPts * 3.0, 95))),
+    };
+  } else {
+    const dns = [
+      { label: 'P', val: p },
+      { label: 'BC', val: bc },
+      { label: 'PDL', val: pdl },
+      { label: 'S1', val: s1 },
+      { label: 'S2', val: s2 },
+    ]
+      .filter((lv) => lv.val <= spot - 25)
+      .sort((a, b) => b.val - a.val);
+    indexTarget1Obj = dns[0] || { label: '1.8R', val: round(spot - Math.max(indexRiskPts * 1.8, 50)) };
+    indexTarget2Obj = dns.find((lv) => lv.val <= indexTarget1Obj.val - 30) || {
+      label: '3.0R',
+      val: round(Math.min(indexTarget1Obj.val - 45, spot - Math.max(indexRiskPts * 3.0, 95))),
+    };
+  }
+
+  const idxDist1 = round(Math.abs(indexTarget1Obj.val - spot), 1);
+  const idxDist2 = round(Math.abs(indexTarget2Obj.val - spot), 1);
+
+  // Delta + mild gamma convexity mapping: Option SL / T1 / T2 strictly match Index SL / T1 / T2!
+  const optGainFor = (pts) => round(pts * Math.min(0.76, delta + Math.min(0.16, pts / 700)));
+  const optLossFor = (pts) => round(pts * Math.max(0.38, delta - Math.min(0.10, pts / 600)));
+
+  const optRiskCap = Math.max(10, Math.min(28, round(entry * 0.16)));
+  const optRisk = Math.max(8, Math.min(optRiskCap, Math.max(10, optLossFor(indexRiskPts))));
   const stopLoss = round(Math.max(1, entry - optRisk));
-  const target1 = round(entry + optRisk * 1.5);
-  const target2 = round(entry + optRisk * 2.2);
+  const target1 = round(entry + Math.max(optRisk * 1.25, optGainFor(idxDist1)));
+  const target2 = round(entry + Math.max(target1 - entry + optRisk * 0.7, optGainFor(idxDist2)));
+  const rr1 = round((target1 - entry) / Math.max(optRisk, 1), 1);
+  const rr2 = round((target2 - entry) / Math.max(optRisk, 1), 1);
   const riskPerLot = round((entry - stopLoss) * lotSize, 0);
+  const contractLabel = hasLiveOpt ? liveOptQuote.tradingsymbol : `NIFTY ${atm} ${optionType}`;
+  const isEstimatedOpt = hasLiveOpt ? false : Boolean(optionChain?.isEstimatedOI ?? true);
 
   const checks = activeGates.map((g) => ({
     label: g.label,
@@ -282,27 +338,37 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     itmTip:
       verdict === 'WAIT'
         ? `ABHI TRADE MAT LO (${cePassCount}/6 Call · ${pePassCount}/6 Put) — Blocked by: ${blockReasons[0] || 'Conflicting signals'}`
-        : `ALL 6/6 PASSED! Prefer ATM ${atm} ${optionType} or 1-ITM ${strike} ${optionType} (verify exact LTP in Angel One)`,
+        : `ALL 6/6 PASSED! Prefer ${hasLiveOpt ? liveOptQuote.tradingsymbol : `ATM ${atm} ${optionType}`} or 1-ITM ${strike} ${optionType}`,
     blockReasons,
     cePassCount,
     pePassCount,
-    contract: `NIFTY ${atm} ${optionType}`,
+    contract: contractLabel,
+    expiry: hasLiveOpt ? liveOptQuote.expiryLabel : optionChain?.expiry || 'Weekly',
     entry,
     stopLoss,
     target1,
     target2,
+    rr1,
+    rr2,
+    delta: round(delta, 2),
     indexSl: tightIndexSl,
     indexRiskPts,
-    indexTarget: optionType === 'CE' ? r1 : s1,
+    indexTarget: indexTarget1Obj.val,
+    indexTarget1: indexTarget1Obj.val,
+    indexTarget1Label: indexTarget1Obj.label,
+    indexTarget1Pts: idxDist1,
+    indexTarget2: indexTarget2Obj.val,
+    indexTarget2Label: indexTarget2Obj.label,
+    indexTarget2Pts: idxDist2,
     optRiskPts: optRisk,
     riskPerLot,
     lotSize,
-    isEstimatedOpt: Boolean(optionChain?.isEstimatedOI),
+    isEstimatedOpt,
     score,
     bullScore,
     bearScore,
     strength: verdict !== 'WAIT' ? '6/6 CONFIRMED' : `${Math.max(cePassCount, pePassCount)}/6 — WAIT`,
-    levels: { pdh, pdl, pdc, tc, p, bc, r1, s1, cprWidthPct, cprRegime, vwap, ema9, ema20, prevBarMove },
+    levels: { pdh, pdl, pdc, tc, p, bc, r1, s1, r2, s2, cprWidthPct, cprRegime, vwap, ema9, ema20, prevBarMove },
     supertrend: st,
     adx: adxInfo,
     checks,
