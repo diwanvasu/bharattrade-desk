@@ -240,6 +240,18 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     score = peScore;
   }
 
+  // Tighten index SL: use tighter of Supertrend OR recent 3-candle swing (capped at ~28 pts for NIFTY — no giant SL gap!)
+  const recent3 = todayBars.slice(-3);
+  const swingLow = recent3.length ? round(Math.min(...recent3.map((b) => b.low))) : spot - 22;
+  const swingHigh = recent3.length ? round(Math.max(...recent3.map((b) => b.high))) : spot + 22;
+  const maxIndexRisk = Math.max(20, Math.round(spot * 0.0011)); // ~28 pts on NIFTY 25,300
+  const rawIdxSl = optionType === 'CE' ? Math.max(st.value || swingLow, swingLow) : Math.min(st.value || swingHigh, swingHigh);
+  const tightIndexSl =
+    optionType === 'CE'
+      ? round(Math.max(rawIdxSl, spot - maxIndexRisk))
+      : round(Math.min(rawIdxSl, spot + maxIndexRisk));
+  const indexRiskPts = round(Math.abs(spot - tightIndexSl), 1);
+
   // Recommend ATM or 1-strike ITM option (reduces theta decay trap vs deep OTM!)
   const step = 50;
   const atm = Math.round(spot / step) * step;
@@ -247,10 +259,16 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   const row = optionChain?.rows?.find((r) => r.strike === atm) || optionChain?.rows?.find((r) => r.strike === strike);
   const optLtp = row ? (optionType === 'CE' ? row.ce.ltp : row.pe.ltp) : 145;
   const entry = round(optLtp);
-  const stopLoss = round(Math.max(1, entry * 0.8)); // Strict 20% option premium SL
-  const target1 = round(entry * 1.3); // 1:1.5 R:R
-  const target2 = round(entry * 1.45); // 1:2.25 R:R
+  // Tighter realistic intraday SL: 12% of option premium (or ~14–22 pts, ~₹1,100–₹1,700/lot instead of wide 20%!)
+  const optRisk = Math.max(8, Math.min(22, round(entry * 0.12)));
+  const stopLoss = round(Math.max(1, entry - optRisk));
+  const target1 = round(entry + optRisk * 1.5); // 1:1.5 R:R
+  const target2 = round(entry + optRisk * 2.2); // 1:2.2 R:R
   const riskPerLot = round((entry - stopLoss) * lotSize, 0);
+
+  // Overextended / chase protection: if spot ran far from VWAP (>0.45%), warn to wait for pullback!
+  const vwapGapPct = round((Math.abs(spot - vwap) / Math.max(vwap, 1)) * 100, 2);
+  const chaseWarning = vwapGapPct > 0.45 ? `Price ${vwapGapPct}% away from VWAP — wait for pullback near ₹${round(vwap, 0)}` : null;
 
   return {
     framework: 'CPR + Supertrend(10,3) + ADX(14) + VWAP + PDH/PDL',
@@ -259,16 +277,19 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     verdictLabel,
     optionType,
     strike: atm,
-    itmTip: `Prefer ATM ${atm} ${optionType} or 1-ITM ${strike} ${optionType} (less theta decay)`,
+    itmTip: chaseWarning || `Prefer ATM ${atm} ${optionType} or 1-ITM ${strike} ${optionType} (tight 12% SL, verify exact LTP in Angel One)`,
     contract: `NIFTY ${atm} ${optionType}`,
     entry,
     stopLoss,
     target1,
     target2,
-    indexSl: st.value || (optionType === 'CE' ? bc : tc),
+    indexSl: tightIndexSl,
+    indexRiskPts,
     indexTarget: optionType === 'CE' ? r1 : s1,
+    optRiskPts: optRisk,
     riskPerLot,
     lotSize,
+    isEstimatedOpt: Boolean(optionChain?.isEstimatedOI),
     score,
     bullScore: ceScore,
     bearScore: peScore,

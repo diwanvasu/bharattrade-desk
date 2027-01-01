@@ -592,7 +592,7 @@ function renderNiftySideAlert(nifty, pro) {
         <div class="val">₹${fmtINR(nifty.entry)}</div>
       </div>
       <div class="side-price-box">
-        <div class="lvl">Stop Loss (SL)</div>
+        <div class="lvl">Stop Loss (Tight 12%)</div>
         <div class="val text-down">₹${fmtINR(nifty.stopLoss)}</div>
       </div>
       <div class="side-price-box">
@@ -606,9 +606,10 @@ function renderNiftySideAlert(nifty, pro) {
     </div>
 
     <div class="text-secondary mono" style="font-size:11px;">
-      Risk/Lot: <b class="text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</b>
-      ${pro?.supertrend?.value ? ` · Index SL: <b>₹${fmtINR(pro.supertrend.value, 0)}</b>` : ''}
+      Risk/Lot: <b class="text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</b> (${pro?.optRiskPts ? `${pro.optRiskPts} pts SL` : 'tight SL'})
+      ${pro?.indexSl ? ` · Index SL: <b>₹${fmtINR(pro.indexSl, 0)}</b> (${pro.indexRiskPts || '--'} pts)` : ''}
     </div>
+    ${pro?.isEstimatedOpt ? `<div class="text-muted" style="font-size:10.3px;">*Option premium est. on live Angel spot — confirm exact LTP in Angel One app.</div>` : ''}
 
     <div class="side-reasons">
       ${(nifty.checks || [])

@@ -686,10 +686,44 @@ export class AngelOneEngine {
       return this.getCandles(symbol);
     }
 
+    // Filter out bogus Angel One post-close prints (e.g., 15:35 settlement ticks outside 09:15–15:30 IST)
+    const getIstMeta = (ts) => {
+      const ps = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(ts);
+      const m = {};
+      for (const p of ps) m[p.type] = p.value;
+      return { dateKey: `${m.year}-${m.month}-${m.day}`, mins: Number(m.hour || 0) * 60 + Number(m.minute || 0) };
+    };
+
+    const cleanedRaw =
+      normTf === '1D'
+        ? data.data
+        : data.data.filter((row) => {
+            const { mins } = getIstMeta(new Date(row[0]));
+            return mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30;
+          });
+
+    // For live intraday chart (not backtest), keep ONLY today's clean session when >= 8 bars exist (removes ugly overnight gap!)
+    let selectedRaw = isBacktest ? cleanedRaw.slice(-2200) : cleanedRaw.slice(-90);
+    if (!isBacktest && (normTf === '1M' || normTf === '5M') && cleanedRaw.length) {
+      const todayKey = getIstMeta(new Date()).dateKey;
+      const todayOnly = cleanedRaw.filter((row) => getIstMeta(new Date(row[0])).dateKey === todayKey);
+      if (todayOnly.length >= 8) {
+        selectedRaw = todayOnly;
+      }
+    }
+
     // Parse [timestamp, open, high, low, close, volume]
     let cumPV = 0;
     let cumV = 0;
-    const raw = isBacktest ? data.data.slice(-2200) : data.data.slice(-90);
+    const raw = selectedRaw;
     const closes = [];
     const out = raw.map((row) => {
       const ts = new Date(row[0]);
