@@ -371,6 +371,108 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     detail: g.val,
   }));
 
+  // Build 2 additional documented Indian F&O strategies on the SAME real bars & live option LTP:
+  // (A) ORB + VWAP Momentum (09:15–09:30 Opening Range Breakout + VWAP + EMA9/20)
+  const orbBars = todayBars.filter((b) => {
+    const mins = toISTParts(b.t).mins;
+    return mins >= 9 * 60 + 15 && mins < 9 * 60 + 30;
+  });
+  const orbHigh = orbBars.length ? round(Math.max(...orbBars.map((b) => b.high))) : round(Math.max(...todayBars.slice(0, 3).map((b) => b.high)));
+  const orbLow = orbBars.length ? round(Math.min(...orbBars.map((b) => b.low))) : round(Math.min(...todayBars.slice(0, 3).map((b) => b.low)));
+  const orbDone = nowParts.mins >= 9 * 60 + 30 && nowParts.mins <= 14 * 60 + 45;
+  const orbCeChecks = [
+    { label: 'ORB High Break', pass: orbDone && spot > orbHigh, val: `Spot ₹${spot} vs ORB H ₹${orbHigh}` },
+    { label: 'Above VWAP', pass: spot > vwap, val: `VWAP ₹${vwap}` },
+    { label: 'EMA9 > EMA20', pass: ema9 > ema20 && !recentBigDump, val: `${ema9} vs ${ema20}` },
+    { label: 'Breadth / Time', pass: ceBreadthOk && orbDone, val: `${hasBreadth ? `${adv}A/${dec}D` : '--'} · ${inPrimeWindow ? 'Prime' : 'Window'}` },
+  ];
+  const orbPeChecks = [
+    { label: 'ORB Low Break', pass: orbDone && spot < orbLow, val: `Spot ₹${spot} vs ORB L ₹${orbLow}` },
+    { label: 'Below VWAP', pass: spot < vwap, val: `VWAP ₹${vwap}` },
+    { label: 'EMA9 < EMA20', pass: ema9 < ema20 && !recentBigSpike, val: `${ema9} vs ${ema20}` },
+    { label: 'Breadth / Time', pass: peBreadthOk && orbDone, val: `${hasBreadth ? `${adv}A/${dec}D` : '--'} · ${inPrimeWindow ? 'Prime' : 'Window'}` },
+  ];
+  const orbCePass = orbCeChecks.filter((g) => g.pass).length;
+  const orbPePass = orbPeChecks.filter((g) => g.pass).length;
+  const orbVerdict = orbCePass === 4 ? 'BUY_CE' : orbPePass === 4 ? 'BUY_PE' : 'WAIT';
+  const orbSide = orbCePass >= orbPePass ? 'CE' : 'PE';
+  const orbActive = orbCePass >= orbPePass ? orbCeChecks : orbPeChecks;
+
+  // (B) CPR Pivot Strategy (Narrow = Breakout; Medium/Wide = Mean-Reversion at TC/BC/PDH/PDL)
+  const nearSupport = Math.abs(spot - pdl) <= 25 || Math.abs(spot - bc) <= 20 || Math.abs(spot - s1) <= 25;
+  const nearResist = Math.abs(spot - pdh) <= 25 || Math.abs(spot - tc) <= 20 || Math.abs(spot - r1) <= 25;
+  const isNarrowCpr = cprWidthPct <= 0.25;
+  const cprCeChecks = isNarrowCpr
+    ? [
+        { label: 'Narrow CPR Breakout', pass: spot > tc, val: `CPR ${cprWidthPct}% · TC ₹${tc}` },
+        { label: 'Above Pivot P', pass: spot > p, val: `P ₹${p}` },
+        { label: 'VWAP Support', pass: spot > vwap, val: `VWAP ₹${vwap}` },
+        { label: 'ADX ≥ 18', pass: adxInfo.adx >= 18 && adxInfo.plusDI > adxInfo.minusDI, val: `ADX ${adxInfo.adx}` },
+      ]
+    : [
+        { label: 'Support Bounce', pass: nearSupport && prevBarMove >= -10, val: `BC ₹${bc} / S1 ₹${s1}` },
+        { label: 'Not Dumping', pass: !recentBigDump, val: `5m ${prevBarMove}pt` },
+        { label: 'Room to Pivot P', pass: p - spot >= 25 || tc - spot >= 25, val: `P ₹${p} / TC ₹${tc}` },
+        { label: 'Healthy VIX', pass: vixOk, val: `VIX ${vix || '--'}` },
+      ];
+  const cprPeChecks = isNarrowCpr
+    ? [
+        { label: 'Narrow CPR Break', pass: spot < bc, val: `CPR ${cprWidthPct}% · BC ₹${bc}` },
+        { label: 'Below Pivot P', pass: spot < p, val: `P ₹${p}` },
+        { label: 'VWAP Resist', pass: spot < vwap, val: `VWAP ₹${vwap}` },
+        { label: 'ADX ≥ 18', pass: adxInfo.adx >= 18 && adxInfo.minusDI > adxInfo.plusDI, val: `ADX ${adxInfo.adx}` },
+      ]
+    : [
+        { label: 'Resist Rejection', pass: nearResist && prevBarMove <= 10, val: `TC ₹${tc} / R1 ₹${r1}` },
+        { label: 'Not Spiking', pass: !recentBigSpike, val: `5m ${prevBarMove}pt` },
+        { label: 'Room to Pivot P', pass: spot - p >= 25 || spot - bc >= 25, val: `P ₹${p} / BC ₹${bc}` },
+        { label: 'Healthy VIX', pass: vixOk, val: `VIX ${vix || '--'}` },
+      ];
+  const cprCePass = cprCeChecks.filter((g) => g.pass).length;
+  const cprPePass = cprPeChecks.filter((g) => g.pass).length;
+  const cprVerdict = cprCePass === 4 ? 'BUY_CE' : cprPePass === 4 ? 'BUY_PE' : 'WAIT';
+  const cprSide = cprCePass >= cprPePass ? 'CE' : 'PE';
+  const cprActive = cprCePass >= cprPePass ? cprCeChecks : cprPeChecks;
+
+  const altStrategies = {
+    orb: {
+      id: 'orb',
+      name: 'ORB + VWAP Momentum',
+      rule: `09:15–09:30 Range (₹${orbLow} – ₹${orbHigh}) ke bahar close + VWAP + EMA9/20 + Breadth alignment.`,
+      verdict: orbVerdict,
+      verdictLabel: orbVerdict === 'BUY_CE' ? 'BUY CALL (CE)' : orbVerdict === 'BUY_PE' ? 'BUY PUT (PE)' : 'WAIT — NO ORB SETUP',
+      optionType: orbSide,
+      totalGates: 4,
+      cePassCount: orbCePass,
+      pePassCount: orbPePass,
+      score: Math.round((Math.max(orbCePass, orbPePass) / 4) * 100),
+      bullScore: Math.round((orbCePass / 4) * 100),
+      bearScore: Math.round((orbPePass / 4) * 100),
+      blockReasons: orbActive.filter((g) => !g.pass).map((g) => `${g.label}: ${g.val}`),
+      checks: orbActive.map((g) => ({ label: g.label, status: g.pass ? (orbSide === 'CE' ? 'CALL' : 'PUT') : 'WAIT', detail: g.val })),
+      orbHigh,
+      orbLow,
+    },
+    cpr: {
+      id: 'cpr',
+      name: isNarrowCpr ? 'CPR Breakout (Trending)' : 'CPR Bounce / Rejection',
+      rule: isNarrowCpr
+        ? `Narrow CPR (${cprWidthPct}%): TC ₹${tc} upar CE / BC ₹${bc} neeche PE breakout.`
+        : `Normal/Wide CPR (${cprWidthPct}%): Support (BC/S1/PDL) pe CE bounce ya Resist (TC/R1/PDH) pe PE rejection toward P ₹${p}.`,
+      verdict: cprVerdict,
+      verdictLabel: cprVerdict === 'BUY_CE' ? 'BUY CALL (CE)' : cprVerdict === 'BUY_PE' ? 'BUY PUT (PE)' : 'WAIT — NO CPR SETUP',
+      optionType: cprSide,
+      totalGates: 4,
+      cePassCount: cprCePass,
+      pePassCount: cprPePass,
+      score: Math.round((Math.max(cprCePass, cprPePass) / 4) * 100),
+      bullScore: Math.round((cprCePass / 4) * 100),
+      bearScore: Math.round((cprPePass / 4) * 100),
+      blockReasons: cprActive.filter((g) => !g.pass).map((g) => `${g.label}: ${g.val}`),
+      checks: cprActive.map((g) => ({ label: g.label, status: g.pass ? (cprSide === 'CE' ? 'CALL' : 'PUT') : 'WAIT', detail: g.val })),
+    },
+  };
+
   return {
     framework: `Strict ${totalGates}-Gate Official Strategy (CPR/ST/VWAP/ADX/EMA + NSE VIX/Breadth${realPcr !== null ? '/PCR' : ''})`,
     spot,
@@ -420,10 +522,11 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     bullScore,
     bearScore,
     strength: verdict !== 'WAIT' ? `${totalGates}/${totalGates} CONFIRMED` : `${Math.max(cePassCount, pePassCount)}/${totalGates} — WAIT`,
-    levels: { pdh, pdl, pdc, tc, p, bc, r1, s1, r2, s2, cprWidthPct, cprRegime, vwap, ema9, ema20, prevBarMove },
+    levels: { pdh, pdl, pdc, tc, p, bc, r1, s1, r2, s2, orbHigh, orbLow, cprWidthPct, cprRegime, vwap, ema9, ema20, prevBarMove },
     supertrend: st,
     adx: adxInfo,
     checks,
+    strategies: altStrategies,
     updatedAt: nowParts.timeStr + ':' + String(new Date().getSeconds()).padStart(2, '0'),
   };
 }

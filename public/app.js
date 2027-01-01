@@ -1,4 +1,4 @@
-import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=19';
+import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=20';
 
 const state = {
   activeTab: 'overview',
@@ -406,12 +406,33 @@ function renderNiftyHero(payload) {
   const calls = payload?.foAlerts?.calls || [];
   const pro = payload?.proNifty || null;
   const fallback = calls.find((c) => c.key === 'NIFTY') || calls[0];
+  const stratKey = state.activeNiftyStrategy || 'strict';
+  const alt = pro?.strategies?.[stratKey] || null;
   const nifty = pro
     ? {
         ...pro,
+        ...(alt
+          ? {
+              verdict: alt.verdict,
+              verdictLabel: alt.verdictLabel,
+              optionType: alt.optionType,
+              totalGates: alt.totalGates,
+              cePassCount: alt.cePassCount,
+              pePassCount: alt.pePassCount,
+              score: alt.score,
+              bullScore: alt.bullScore,
+              bearScore: alt.bearScore,
+              blockReasons: alt.blockReasons,
+              checks: alt.checks,
+              itmTip:
+                alt.verdict === 'WAIT'
+                  ? `${alt.name} — ABHI WAIT (${alt.cePassCount}/${alt.totalGates} Call · ${alt.pePassCount}/${alt.totalGates} Put)`
+                  : `${alt.name} — ALL ${alt.totalGates}/${alt.totalGates} PASSED!`,
+            }
+          : {}),
         key: 'NIFTY',
         futPrice: fallback?.futPrice || pro.spot,
-        pcr: fallback?.pcr || '-',
+        pcr: pro.realPcr ?? fallback?.pcr ?? '-',
         maxPain: fallback?.maxPain || pro.levels?.p || '-',
       }
     : fallback;
@@ -459,11 +480,14 @@ function renderNiftyHero(payload) {
   const vIcon = nifty.verdict === 'BUY_CE' ? '▲' : nifty.verdict === 'BUY_PE' ? '▼' : '●';
   const notifGranted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
   const lv = nifty.levels || {};
-  const totalG = pro?.totalGates || 6;
-  const frameworkLabel = pro
+  const totalG = nifty?.totalGates || pro?.totalGates || 7;
+  const frameworkLabel = alt
+    ? alt.name
+    : pro
     ? `Strict ${totalG}-Gate: ST + VWAP + ADX + EMA + CPR + VIX/Breadth${pro.realPcr !== null ? ' + Official PCR' : ''}`
     : '6-Factor F&O Confluence';
   const isWait = nifty.verdict === 'WAIT';
+  const bt = state.niftyBacktest || null;
 
   el.className = `card nifty-hero-card ${nifty.verdict}`;
   el.innerHTML = `
@@ -471,7 +495,7 @@ function renderNiftyHero(payload) {
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <div class="hero-verdict ${vClass}">${vIcon} NIFTY: ${nifty.verdictLabel}</div>
         <span class="hero-contract">${nifty.contract}</span>
-        <span class="badge ${pro?.adx?.adx >= 20 ? 'badge-up' : 'badge-warn'}">${pro ? `ADX ${pro.adx.adx} · ${pro.cePassCount}/${totalG} Call · ${pro.pePassCount}/${totalG} Put` : `${nifty.score}/100`}</span>
+        <span class="badge ${pro?.adx?.adx >= 20 ? 'badge-up' : 'badge-warn'}">${pro ? `ADX ${pro.adx.adx} · ${nifty.cePassCount}/${totalG} Call · ${nifty.pePassCount}/${totalG} Put` : `${nifty.score}/100`}</span>
         <span class="badge badge-info">${frameworkLabel}</span>
         <span class="text-muted mono" style="font-size:11px;">${nifty.updatedAt} IST</span>
       </div>
@@ -484,6 +508,30 @@ function renderNiftyHero(payload) {
       </div>
     </div>
 
+    <div class="strat-bar">
+      <div class="strat-switch" role="group" aria-label="F&O Strategy">
+        <button class="strat-btn ${stratKey === 'strict' ? 'active' : ''}" data-strat="strict">Strict Trend (${pro?.totalGates || 7}-Gate)</button>
+        <button class="strat-btn ${stratKey === 'orb' ? 'active' : ''}" data-strat="orb">ORB + VWAP (4-Gate)</button>
+        <button class="strat-btn ${stratKey === 'cpr' ? 'active' : ''}" data-strat="cpr">CPR Pivot (4-Gate)</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-xs btn-ghost" id="hero-backtest-btn">${state.btLoading ? 'Testing…' : '📊 Backtest (15d Real)'}</button>
+        ${alt?.rule ? `<span class="text-muted" style="font-size:11px;">Rule: ${alt.rule}</span>` : `<span class="text-muted" style="font-size:11px;">Best for trend days · Zero free points</span>`}
+      </div>
+    </div>
+    ${
+      bt && bt.metrics
+        ? `<div class="bt-strip mono">
+            <span><b>Backtest (${bt.source?.toUpperCase() || 'LIVE'} · ${bt.days || 15}d):</b></span>
+            <span>Trades: <b>${bt.metrics.totalTrades}</b></span>
+            <span>Win Rate: <b class="${bt.metrics.winRate >= 50 ? 'text-up' : 'text-warn'}">${bt.metrics.winRate}%</b></span>
+            <span>Profit Factor: <b class="${bt.metrics.profitFactor >= 1.2 ? 'text-up' : 'text-warn'}">${bt.metrics.profitFactor}</b></span>
+            <span>Max DD: <b class="text-warn">${bt.metrics.maxDrawdownPct}%</b></span>
+            <span>Net P&amp;L: <b class="${bt.metrics.netPnl >= 0 ? 'text-up' : 'text-down'}">₹${fmtINR(bt.metrics.netPnl, 0)}</b></span>
+          </div>`
+        : ''
+    }
+
     <div class="hero-mid">
       <div class="hero-stat"><div class="level-label">Spot</div><div class="level-val">₹${fmtINR(nifty.spot)}</div></div>
       <div class="hero-stat"><div class="level-label">Supertrend (Index SL)</div><div class="level-val ${pro?.supertrend?.trend === 'GREEN' ? 'text-up' : 'text-down'}">${pro ? `${pro.supertrend.trend} ₹${fmtINR(pro.supertrend.value, 0)}` : `₹${fmtINR(nifty.futPrice || nifty.spot, 0)}`}</div></div>
@@ -495,9 +543,9 @@ function renderNiftyHero(payload) {
     </div>
     ${pro?.itmTip ? `<div class="text-secondary" style="font-size:11.5px;margin-top:8px;">💡 <b>${isWait ? 'Status' : 'Option Tip'}:</b> ${pro.itmTip} · <b>${pro.isEstimatedOpt ? '<span class="text-warn">EST. OPT LTP</span>' : '<span class="text-up">LIVE ANGEL OPT LTP</span>'}</b> · <b>Chart T1:</b> ${pro.indexTarget1Label || ''} ₹${fmtINR(pro.indexTarget1, 0)} | <b>T2:</b> ${pro.indexTarget2Label || ''} ₹${fmtINR(pro.indexTarget2, 0)} · <b>Risk/Lot:</b> ₹${fmtINR(nifty.riskPerLot, 0)}</div>` : ''}
     ${
-      isWait && pro?.blockReasons?.length
+      isWait && nifty?.blockReasons?.length
         ? `<div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:8px 10px;font-size:11.5px;color:#fde68a;margin-top:8px;">
-            <b>Kyun WAIT hai (Blocked by ${pro.blockReasons.length} gate${pro.blockReasons.length > 1 ? 's' : ''}):</b> ${pro.blockReasons.join(' · ')}
+            <b>Kyun WAIT hai (Blocked by ${nifty.blockReasons.length} gate${nifty.blockReasons.length > 1 ? 's' : ''}):</b> ${nifty.blockReasons.join(' · ')}
           </div>`
         : ''
     }
@@ -556,6 +604,28 @@ function renderNiftyHero(payload) {
   el.querySelector('#hero-test-alert-btn')?.addEventListener('click', () => {
     fireNiftyVerdictAlert(nifty, true);
   });
+  el.querySelectorAll('[data-strat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeNiftyStrategy = btn.getAttribute('data-strat') || 'strict';
+      state.lastHeroVerdict = undefined;
+      renderNiftyHero(payload);
+    });
+  });
+  el.querySelector('#hero-backtest-btn')?.addEventListener('click', async () => {
+    if (state.btLoading) return;
+    state.btLoading = true;
+    renderNiftyHero(payload);
+    try {
+      const res = await apiGet('/api/strategy?symbol=NIFTY%2050&days=15&capital=100000&risk=1&rr=2&maxTrades=2');
+      state.niftyBacktest = { ...res, days: 15 };
+      if (!res.metrics) toast(res.error || 'Not enough candles for backtest right now.', 'warn');
+      else toast(`Backtest ready (${res.source}): ${res.metrics.totalTrades} trades, WR ${res.metrics.winRate}%`, 'up');
+    } catch (err) {
+      toast(`Backtest error: ${err.message}`, 'down');
+    }
+    state.btLoading = false;
+    renderNiftyHero(state.payload || payload);
+  });
   el.querySelector('#hero-draw-btn')?.addEventListener('click', () => {
     selectChartSymbol('NIFTY 50');
     document.querySelectorAll('#chart-type-group .seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-ctype') === 'tradingview'));
@@ -583,13 +653,13 @@ function renderNiftySideAlert(nifty, pro) {
         <div class="level-label">Live NIFTY Alert</div>
         <div class="side-action-big ${cls}">${actionTitle}</div>
       </div>
-      <span class="badge ${badgeCls}">${isCall || isPut ? `${nifty.score}/100` : `${Math.max(nifty.cePassCount ?? 0, nifty.pePassCount ?? 0)}/${pro?.totalGates || 6} WAIT`}</span>
+      <span class="badge ${badgeCls}">${isCall || isPut ? `${nifty.score}/100` : `${Math.max(nifty.cePassCount ?? 0, nifty.pePassCount ?? 0)}/${nifty?.totalGates || pro?.totalGates || 7} WAIT`}</span>
     </div>
 
     <div class="side-contract-box">
       <div>
-        <div class="level-label">${isCall || isPut ? `Kya Lena Hai (${pro?.totalGates || 6}/${pro?.totalGates || 6} Passed)` : 'Abhi Watch Only (Wait)'}</div>
-        <div class="side-contract-name">${isCall || isPut ? nifty.contract : `${nifty.cePassCount ?? 0}/${pro?.totalGates || 6} Call · ${nifty.pePassCount ?? 0}/${pro?.totalGates || 6} Put`}</div>
+        <div class="level-label">${isCall || isPut ? `Kya Lena Hai (${nifty?.totalGates || pro?.totalGates || 7}/${nifty?.totalGates || pro?.totalGates || 7} Passed)` : 'Abhi Watch Only (Wait)'}</div>
+        <div class="side-contract-name">${isCall || isPut ? nifty.contract : `${nifty.cePassCount ?? 0}/${nifty?.totalGates || pro?.totalGates || 7} Call · ${nifty.pePassCount ?? 0}/${nifty?.totalGates || pro?.totalGates || 7} Put`}</div>
         <div class="text-muted" style="font-size:10.5px;">${isCall || isPut ? `Lot: ${nifty.lotSize} qty · Confirmed Setup` : `Watch: ${nifty.contract}`}</div>
       </div>
       ${
@@ -599,9 +669,9 @@ function renderNiftySideAlert(nifty, pro) {
       }
     </div>
     ${
-      !isCall && !isPut && pro?.blockReasons?.length
+      !isCall && !isPut && nifty?.blockReasons?.length
         ? `<div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:8px 10px;font-size:11px;color:#fde68a;">
-            <b>Kyun WAIT hai (Blocked):</b><br/>${pro.blockReasons.slice(0, 3).map((r) => `• ${r}`).join('<br/>')}
+            <b>Kyun WAIT hai (Blocked):</b><br/>${nifty.blockReasons.slice(0, 3).map((r) => `• ${r}`).join('<br/>')}
           </div>`
         : ''
     }

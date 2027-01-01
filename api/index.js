@@ -361,6 +361,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET' && pathname === '/api/strategy') {
+      await ensureFreshData(provider);
       const symbol = parsed.searchParams.get('symbol') || 'NIFTY 50';
       const days = Math.max(5, Math.min(30, Number(parsed.searchParams.get('days')) || 15));
       const capital = Math.max(10000, Number(parsed.searchParams.get('capital')) || 100000);
