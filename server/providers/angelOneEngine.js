@@ -1450,6 +1450,14 @@ export class AngelOneEngine {
     return cached.byKey.get(`${Math.round(Number(strike))}:${String(optionType).toUpperCase()}`) || null;
   }
 
+  getLiveOptionGreeksFromCache(underlying = 'NIFTY', strike, optionType = 'CE') {
+    const exp = this.getNextWeeklyExpiryIST(Date.now(), 0);
+    const expFull = exp.label.replace(/\s+/g, '');
+    const cached = this.greeksCache.get(`${underlying}:${expFull}`);
+    if (!cached?.byKey) return null;
+    return cached.byKey.get(`${Math.round(Number(strike))}:${String(optionType).toUpperCase()}`) || null;
+  }
+
   getSnapshot() {
     const indices = Array.from(this.indices.values());
     const stocks = Array.from(this.stocks.values()).filter((s) => s.ltp > 0);

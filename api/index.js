@@ -36,6 +36,7 @@ function getActiveEngine(provider) {
 }
 
 let lastHistSyncAt = 0;
+let lastAuxPhase = 0;
 
 function ensureSyntheticOptionChain(engine, symbolKey = 'NIFTY') {
   const spotObj = engine.indices.get(symbolKey === 'NIFTY' ? 'NIFTY 50' : symbolKey);
@@ -169,11 +170,25 @@ async function ensureFreshData(provider) {
         };
         const preliminary = analyzeProNifty(bars5d, spot, oc, 75, null, baseCtx);
         if (preliminary) {
-          const [liveOptQuote, pcrObj, greekObj] = await Promise.all([
-            angelEngine.getLiveOptionQuote('NIFTY', preliminary.strike, preliminary.optionType).catch(() => null),
-            angelEngine.getLiveNiftyPCR().catch(() => null),
-            angelEngine.getLiveOptionGreeks('NIFTY', preliminary.strike, preliminary.optionType).catch(() => null),
-          ]);
+          // Stagger Angel One REST calls (1 call per poll cycle) to respect SmartAPI ~1 req/sec rate limit!
+          const phase = lastAuxPhase % 3;
+          lastAuxPhase += 1;
+          let liveOptQuote = angelEngine.optQuoteCache?.get(
+            `NIFTY:${angelEngine.getNextWeeklyExpiryIST().code}:${preliminary.strike}:${preliminary.optionType}`
+          )?.quote || null;
+          let pcrObj = angelEngine.pcrCache?.pcr !== null ? angelEngine.pcrCache : null;
+          let greekObj = angelEngine.getLiveOptionGreeksFromCache
+            ? angelEngine.getLiveOptionGreeksFromCache('NIFTY', preliminary.strike, preliminary.optionType)
+            : null;
+
+          if (phase === 0 || !liveOptQuote) {
+            liveOptQuote = await angelEngine.getLiveOptionQuote('NIFTY', preliminary.strike, preliminary.optionType).catch(() => liveOptQuote);
+          } else if (phase === 1 || !pcrObj) {
+            pcrObj = await angelEngine.getLiveNiftyPCR().catch(() => pcrObj);
+          } else {
+            greekObj = await angelEngine.getLiveOptionGreeks('NIFTY', preliminary.strike, preliminary.optionType).catch(() => greekObj);
+          }
+
           const fullCtx = {
             ...baseCtx,
             realPcr: pcrObj?.pcr ?? null,
