@@ -8,6 +8,7 @@ import { FOAlertEngine } from '../server/foAlertEngine.js';
 import { getLiveIpos } from '../server/liveIpoService.js';
 import { analyzeStockPerformance } from '../server/stockAnalyzer.js';
 import { runOrbVwapStrategy } from '../server/strategyEngine.js';
+import { analyzeProNifty } from '../server/proNiftyEngine.js';
 import { getIndianMarketStatus, computePivots, aggregateCandles } from '../server/marketClock.js';
 
 const mockEngine = new MockMarketEngine();
@@ -134,6 +135,20 @@ async function ensureFreshData(provider) {
       // Guarantee NIFTY Futures & Options Call/Put panel is ALWAYS populated on live Angel spot
       ensureSyntheticOptionChain(angelEngine, 'NIFTY');
       ensureSyntheticOptionChain(angelEngine, 'BANKNIFTY');
+
+      // Compute institutional CPR + Supertrend(10,3) + ADX(14) + VWAP + PDH/PDL signal from real 5m candles
+      if (!cachedProNifty || !lastProNiftyAt || now - lastProNiftyAt >= 20_000) {
+        lastProNiftyAt = now;
+        const bars5d = await angelEngine.getHistoricalCandles('NIFTY 50', '5m', 5).catch(() => []);
+        const spot = angelEngine.indices.get('NIFTY 50')?.ltp || 0;
+        const oc = angelEngine.getOptionChain('NIFTY');
+        const computed = analyzeProNifty(bars5d, spot, oc, 75);
+        if (computed) cachedProNifty = computed;
+      } else {
+        const liveSpot = angelEngine.indices.get('NIFTY 50')?.ltp;
+        if (liveSpot > 0) cachedProNifty.spot = liveSpot;
+      }
+
       signalEngine.updatePositions(angelEngine);
       foAlertEngine.evaluate(angelEngine, signalEngine);
       return;
@@ -153,6 +168,9 @@ async function ensureFreshData(provider) {
   signalEngine.updatePositions(mockEngine);
   foAlertEngine.evaluate(mockEngine, signalEngine);
 }
+
+let cachedProNifty = null;
+let lastProNiftyAt = 0;
 
 function buildPayload(provider) {
   const engine = getActiveEngine(provider);
@@ -177,6 +195,7 @@ function buildPayload(provider) {
     signals,
     stockPicks,
     foAlerts,
+    proNifty: cachedProNifty,
     portfolio,
   };
 }

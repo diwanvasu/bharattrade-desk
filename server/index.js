@@ -14,6 +14,7 @@ import { getIndianMarketStatus, computePivots, aggregateCandles } from './market
 import { getLiveIpos } from './liveIpoService.js';
 import { analyzeStockPerformance } from './stockAnalyzer.js';
 import { runOrbVwapStrategy } from './strategyEngine.js';
+import { analyzeProNifty } from './proNiftyEngine.js';
 
 loadEnv();
 
@@ -90,6 +91,7 @@ const getActiveEngine = () => {
 };
 
 let latestFoAlerts = foAlertEngine.evaluate(mockEngine, signalEngine);
+let latestProNifty = null;
 
 signalEngine._pushAlert(
   'INFO',
@@ -124,6 +126,7 @@ function buildPayload() {
     signals,
     stockPicks,
     foAlerts: latestFoAlerts,
+    proNifty: latestProNifty,
     portfolio,
   };
 }
@@ -156,6 +159,11 @@ async function runTick() {
       if (res.ok && !res.throttled) {
         signalEngine.updatePositions(angelEngine);
         latestFoAlerts = foAlertEngine.evaluate(angelEngine, signalEngine);
+        if (!latestProNifty || angelEngine.tickCount % 3 === 1) {
+          const bars = await angelEngine.getHistoricalCandles('NIFTY 50', '5m', 5).catch(() => []);
+          const computed = analyzeProNifty(bars, angelEngine.indices.get('NIFTY 50')?.ltp, angelEngine.getOptionChain('NIFTY'), 75);
+          if (computed) latestProNifty = computed;
+        }
       }
     } finally {
       brokerPollInFlight = false;
