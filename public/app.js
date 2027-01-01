@@ -356,6 +356,50 @@ function renderTopbar(payload) {
   if (document.activeElement !== speed) speed.value = String(tickIntervalMs);
 }
 
+function showLiveSignalBanner(verdict, contract, entry, sl, t1, score, isTest = false) {
+  const banner = document.getElementById('live-signal-banner');
+  if (!banner) return;
+  const isCall = verdict === 'BUY_CE';
+  banner.className = `live-signal-banner ${isCall ? 'BUY_CE' : 'BUY_PE'}`;
+  const title = isTest
+    ? `🔔 TEST ALERT — ${isCall ? 'BUY CALL (CE)' : 'BUY PUT (PE)'}`
+    : isCall
+    ? '▲ LIVE ALERT: BUY CALL (CE)'
+    : '▼ LIVE ALERT: BUY PUT (PE)';
+  banner.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span>${title}</span>
+      <span class="mono" style="background:rgba(0,0,0,0.28);padding:2px 8px;border-radius:6px;">${contract}</span>
+      <span class="mono">Entry ₹${fmtINR(entry)} · SL ₹${fmtINR(sl)} · T1 ₹${fmtINR(t1)} · Score ${score}/100</span>
+    </div>
+    <button class="btn btn-xs btn-ghost" id="btn-dismiss-banner" style="color:inherit;border-color:currentColor;">Dismiss</button>
+  `;
+  banner.querySelector('#btn-dismiss-banner')?.addEventListener('click', () => {
+    banner.classList.add('hidden');
+  });
+}
+
+function fireNiftyVerdictAlert(nifty, isTest = false) {
+  if (!nifty) return;
+  const isCall = nifty.verdict === 'BUY_CE' || (isTest && nifty.optionType === 'CE');
+  const verdict = isTest ? (isCall ? 'BUY_CE' : 'BUY_PE') : nifty.verdict;
+  showLiveSignalBanner(verdict, nifty.contract, nifty.entry, nifty.stopLoss, nifty.target1, nifty.score, isTest);
+  playAlertChime(isCall);
+  toast(
+    `${isTest ? 'TEST: ' : ''}${isCall ? 'BUY CALL (CE)' : 'BUY PUT (PE)'} — ${nifty.contract} @ ₹${fmtINR(nifty.entry)} | SL ₹${fmtINR(nifty.stopLoss)} | T1 ₹${fmtINR(nifty.target1)}`,
+    isCall ? 'up' : 'down'
+  );
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      new Notification(`${isTest ? 'TEST ' : ''}${isCall ? 'BUY CALL (CE)' : 'BUY PUT (PE)'} — ${nifty.contract}`, {
+        body: `Entry ₹${fmtINR(nifty.entry)} | SL ₹${fmtINR(nifty.stopLoss)} | T1 ₹${fmtINR(nifty.target1)} | Score ${nifty.score}/100`,
+      });
+    } catch {
+      // ignore on blocked origins
+    }
+  }
+}
+
 function renderNiftyHero(payload) {
   const el = document.getElementById('nifty-hero-panel');
   if (!el) return;
@@ -367,12 +411,26 @@ function renderNiftyHero(payload) {
     return;
   }
 
+  // Trigger instant flashing banner + sound + desktop alert whenever NIFTY verdict flips into CE or PE
+  if (state.lastHeroVerdict === undefined) {
+    state.lastHeroVerdict = nifty.verdict;
+    if (nifty.verdict === 'BUY_CE' || nifty.verdict === 'BUY_PE') {
+      showLiveSignalBanner(nifty.verdict, nifty.contract, nifty.entry, nifty.stopLoss, nifty.target1, nifty.score, false);
+    }
+  } else if (state.lastHeroVerdict !== nifty.verdict) {
+    state.lastHeroVerdict = nifty.verdict;
+    if (nifty.verdict === 'BUY_CE' || nifty.verdict === 'BUY_PE') {
+      fireNiftyVerdictAlert(nifty, false);
+    }
+  }
+
   const totalPts = Math.max(1, (nifty.bullScore || 0) + (nifty.bearScore || 0));
   const bullPct = Math.round(((nifty.bullScore || 0) / totalPts) * 100);
   const bearPct = 100 - bullPct;
   const basis = nifty.futPrice ? nifty.futPrice - nifty.spot : 0;
   const vClass = nifty.verdict === 'BUY_CE' ? 'text-up' : nifty.verdict === 'BUY_PE' ? 'text-down' : 'text-warn';
   const vIcon = nifty.verdict === 'BUY_CE' ? '▲' : nifty.verdict === 'BUY_PE' ? '▼' : '●';
+  const notifGranted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
 
   el.className = `card nifty-hero-card ${nifty.verdict}`;
   el.innerHTML = `
@@ -383,9 +441,12 @@ function renderNiftyHero(payload) {
         <span class="badge badge-muted">Strength: ${nifty.strength} (${nifty.score}/100)</span>
         <span class="text-muted mono" style="font-size:11px;">${nifty.updatedAt} IST</span>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm ${nifty.optionType === 'CE' ? 'btn-up' : 'btn-down'}" id="hero-paper-btn">Paper ${nifty.optionType} (1 Lot)</button>
-        <button class="btn btn-sm btn-primary" id="hero-draw-btn">Draw on NIFTY Chart</button>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+        <button class="btn btn-sm ${notifGranted ? 'btn-up' : 'btn-ghost'}" id="hero-notif-btn">${notifGranted ? '🔔 Alerts ON' : '🔔 Enable Alerts'}</button>
+        <button class="btn btn-sm ${state.soundEnabled ? 'btn-ghost' : 'btn-down'}" id="hero-sound-btn">${state.soundEnabled ? '🔊 Sound ON' : '🔇 Muted'}</button>
+        <button class="btn btn-sm btn-ghost" id="hero-test-alert-btn">Test Alert</button>
+        <button class="btn btn-sm ${nifty.optionType === 'CE' ? 'btn-up' : 'btn-down'}" id="hero-paper-btn">Paper ${nifty.optionType}</button>
+        <button class="btn btn-sm btn-primary" id="hero-draw-btn">Draw Chart</button>
       </div>
     </div>
 
@@ -431,6 +492,27 @@ function renderNiftyHero(payload) {
       target1: nifty.target1,
       qty: nifty.lotSize,
     });
+  });
+  el.querySelector('#hero-notif-btn')?.addEventListener('click', async () => {
+    if (typeof Notification === 'undefined') {
+      toast('Desktop alerts unavailable here — in-page banner + Sound Chime are active!', 'warn');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    toast(
+      perm === 'granted' ? 'Desktop Call/Put Alerts ENABLED!' : 'Permission denied — in-page banner & sound still work!',
+      perm === 'granted' ? 'up' : 'warn'
+    );
+    renderNiftyHero(payload);
+  });
+  el.querySelector('#hero-sound-btn')?.addEventListener('click', () => {
+    state.soundEnabled = !state.soundEnabled;
+    if (state.soundEnabled) playAlertChime(true);
+    toast(state.soundEnabled ? 'Call/Put Sound Alert ON' : 'Sound Alert Muted', 'info');
+    renderNiftyHero(payload);
+  });
+  el.querySelector('#hero-test-alert-btn')?.addEventListener('click', () => {
+    fireNiftyVerdictAlert(nifty, true);
   });
   el.querySelector('#hero-draw-btn')?.addEventListener('click', () => {
     selectChartSymbol('NIFTY 50');
@@ -514,7 +596,20 @@ function renderOverview(payload) {
     nifty;
   if (activeObj) {
     document.getElementById('chart-symbol-title').textContent = activeObj.symbol;
-    document.getElementById('chart-symbol-price').textContent = `₹${fmtINR(activeObj.ltp)}`;
+    state.liveTickCounter = (state.liveTickCounter || 0) + 1;
+    const prevP = state.prevChartPrice || activeObj.ltp;
+    const tickDir = activeObj.ltp > prevP ? 'up' : activeObj.ltp < prevP ? 'down' : '';
+    state.prevChartPrice = activeObj.ltp;
+    const priceEl = document.getElementById('chart-symbol-price');
+    priceEl.textContent = `₹${fmtINR(activeObj.ltp)}`;
+    priceEl.className = `card-price mono ${tickDir === 'up' ? 'tick-flash-up' : tickDir === 'down' ? 'tick-flash-down' : ''}`;
+    const tickBadge = document.getElementById('live-tick-badge');
+    if (tickBadge) {
+      const arrow = tickDir === 'up' ? '▲' : tickDir === 'down' ? '▼' : '●';
+      const tsStr = new Date(snapshot.timestamp || Date.now()).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
+      tickBadge.textContent = `${arrow} #${state.liveTickCounter} · ${tsStr}`;
+      tickBadge.className = `badge mono ${tickDir === 'up' ? 'badge-up' : tickDir === 'down' ? 'badge-down' : 'badge-info'}`;
+    }
     const chgEl = document.getElementById('chart-symbol-change');
     chgEl.textContent = `${activeObj.changePct >= 0 ? '+' : ''}${fmtINR(activeObj.change)} (${activeObj.changePct >= 0 ? '+' : ''}${activeObj.changePct}%)`;
     chgEl.className = `change-chip mono ${activeObj.changePct >= 0 ? 'up' : 'down'}`;

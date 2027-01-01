@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=9" />
+    <link rel="stylesheet" href="/styles.css?v=10" />
   </head>
   <body>
     <div class="app-shell">
@@ -70,6 +70,9 @@
       <main class="main-content">
         <!-- TAB 1: Overview -->
         <section id="tab-overview" class="tab-panel active">
+          <!-- Flashing Live Call / Put Signal Alert Banner -->
+          <div id="live-signal-banner" class="live-signal-banner hidden" role="alert"></div>
+
           <!-- Featured Live NIFTY Call (CE) / Put (PE) Decision Panel -->
           <div id="nifty-hero-panel" class="card nifty-hero-card">
             <div class="empty-state" style="padding:12px;">Analyzing live NIFTY Futures &amp; Options...</div>
@@ -87,6 +90,7 @@
                     <span class="change-chip mono" id="chart-symbol-change">--</span>
                     <span class="badge badge-warn" id="chart-source-badge">DEMO CANDLES</span>
                     <span class="badge badge-muted" id="market-session-badge">NSE IST</span>
+                    <span class="badge badge-info mono" id="live-tick-badge" title="Updates every 3s from Angel One">● Tick #0</span>
                   </div>
                   <div class="card-subtitle" id="chart-symbol-meta">Indian Market OHLC Candlestick Chart · IST</div>
                 </div>
@@ -540,6 +544,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=9"></script>
+    <script type="module" src="/app.js?v=10"></script>
   </body>
 </html>
