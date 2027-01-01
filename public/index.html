@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=18" />
+    <link rel="stylesheet" href="/styles.css?v=19" />
   </head>
   <body>
     <div class="app-shell">
@@ -148,6 +148,17 @@
             </div>
           </div>
 
+          <div class="card intraday-scanner-card" id="intraday-scanner-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Best Intraday Scanner <span class="badge badge-info" style="font-size:10px;vertical-align:middle;">Above / Below VWAP + Vol</span></h2>
+                <div class="card-subtitle">Real Angel One LTP, VWAP, High/Low, Volume &amp; Sector filter · Entry / SL / T1 auto-updates every 3s · Click card for live 5m chart</div>
+              </div>
+              <span class="badge badge-muted" id="scanner-time-badge">Scanning…</span>
+            </div>
+            <div class="scanner-grid" id="intraday-scanner-grid"></div>
+          </div>
+
           <div class="movers-grid">
             <div class="card">
               <div class="card-header">
@@ -184,6 +195,17 @@
               <button class="btn btn-sm btn-ghost" id="btn-jump-fno">Open Full Option Chain →</button>
             </div>
             <div class="table-wrap" id="ce-pe-decision-table"></div>
+          </div>
+
+          <div class="card intraday-scanner-card" id="intraday-scanner-card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Best Intraday Scanner <span class="badge badge-info" style="font-size:10px;vertical-align:middle;">Above / Below VWAP + Vol</span></h2>
+                <div class="card-subtitle">Real Angel One LTP, VWAP, High/Low, Volume &amp; Sector filter · Entry / SL / T1 auto-updates every 3s · Click card for live 5m chart</div>
+              </div>
+              <span class="badge badge-muted" id="scanner-time-badge">Scanning…</span>
+            </div>
+            <div class="scanner-grid" id="intraday-scanner-grid"></div>
           </div>
 
           <div class="movers-grid">
@@ -546,6 +568,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=18"></script>
+    <script type="module" src="/app.js?v=19"></script>
   </body>
 </html>

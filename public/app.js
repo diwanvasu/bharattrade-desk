@@ -1,4 +1,4 @@
-import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=18';
+import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=19';
 
 const state = {
   activeTab: 'overview',
@@ -803,6 +803,9 @@ function renderOverview(payload) {
     </div>
   `;
 
+  // Intraday Scanner (Above/Below VWAP + Volume + Sector)
+  renderIntradayScanner(payload);
+
   // Movers tables
   document.getElementById('gainers-table').innerHTML = renderMoversTable(snapshot.topGainers);
   document.getElementById('losers-table').innerHTML = renderMoversTable(snapshot.topLosers);
@@ -839,6 +842,175 @@ function renderOverview(payload) {
   if (state.activeTab === 'overview' && state.candles.length) {
     drawMainChart();
   }
+}
+
+function renderIntradayScanner(payload) {
+  const grid = document.getElementById('intraday-scanner-grid');
+  const badge = document.getElementById('scanner-time-badge');
+  if (!grid || !payload?.snapshot?.stocks?.length) return;
+
+  const { stocks, sectors = [] } = payload.snapshot;
+  const riskAmt = payload.portfolio?.riskPerTradeAmount || 5000;
+
+  // IST window badge
+  const nowParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const hm = {};
+  for (const p of nowParts) hm[p.type] = p.value;
+  const mins = Number(hm.hour || 0) * 60 + Number(hm.minute || 0);
+  const isOpen = Boolean(payload.marketStatus?.isOpen);
+  if (badge) {
+    if (!isOpen) {
+      badge.textContent = 'MARKET CLOSED · Watchlist';
+      badge.className = 'badge badge-muted';
+    } else if (mins >= 14 * 60 + 15) {
+      badge.textContent = `CAUTION · MIS 15:15 (${hm.hour}:${hm.minute})`;
+      badge.className = 'badge badge-warn';
+    } else if ((mins >= 9 * 60 + 30 && mins <= 11 * 60 + 30) || (mins >= 13 * 60 + 30 && mins < 14 * 60 + 15)) {
+      badge.textContent = `PRIME WINDOW · ${hm.hour}:${hm.minute} IST`;
+      badge.className = 'badge badge-up';
+    } else {
+      badge.textContent = `LIVE · ${hm.hour}:${hm.minute} IST`;
+      badge.className = 'badge badge-info';
+    }
+  }
+
+  const sectorPctFor = (secName) => {
+    const key = String(secName || '').toUpperCase();
+    const hit = sectors.find((x) => String(x.name || '').toUpperCase().includes(key));
+    return hit ? Number(hit.changePct || 0) : 0;
+  };
+
+  const calcPlan = (s, side) => {
+    const entry = Number(s.ltp || 0);
+    const vwap = Number(s.vwap || entry);
+    const minRisk = entry * 0.0035;
+    const maxRisk = entry * 0.009;
+    let rawSl = side === 'BUY' ? vwap * 0.999 : vwap * 1.001;
+    let risk = side === 'BUY' ? entry - rawSl : rawSl - entry;
+    if (!Number.isFinite(risk) || risk < minRisk) risk = minRisk;
+    if (risk > maxRisk) risk = maxRisk;
+    const sl = side === 'BUY' ? entry - risk : entry + risk;
+    const t1 = side === 'BUY' ? entry + risk * 1.5 : entry - risk * 1.5;
+    const t2 = side === 'BUY' ? entry + risk * 2.2 : entry - risk * 2.2;
+    const qty = Math.max(1, Math.floor(riskAmt / Math.max(0.5, risk)));
+    return { entry, sl, t1, t2, risk, qty };
+  };
+
+  const enriched = stocks
+    .filter((s) => s.ltp > 0 && s.vwap > 0 && s.high > s.low)
+    .map((s) => {
+      const rangePos = (s.ltp - s.low) / Math.max(0.01, s.high - s.low);
+      const secPct = sectorPctFor(s.sector);
+      const vwapGapPct = ((s.ltp - s.vwap) / s.vwap) * 100;
+      const volBoost = s.volume >= 1_500_000 ? 0.6 : s.volume >= 700_000 ? 0.3 : 0;
+      return { ...s, rangePos, secPct, vwapGapPct, volBoost };
+    });
+
+  const buyPicks = enriched
+    .filter((s) => s.changePct >= 0.35 && s.ltp > s.vwap && s.rangePos >= 0.62 && s.secPct >= -0.15)
+    .map((s) => ({
+      ...s,
+      score: s.changePct + s.rangePos * 1.1 + (s.secPct > 0 ? 0.6 : 0) + s.volBoost,
+      plan: calcPlan(s, 'BUY'),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  const sellPicks = enriched
+    .filter((s) => s.changePct <= -0.35 && s.ltp < s.vwap && s.rangePos <= 0.38 && s.secPct <= 0.15)
+    .map((s) => ({
+      ...s,
+      score: Math.abs(s.changePct) + (1 - s.rangePos) * 1.1 + (s.secPct < 0 ? 0.6 : 0) + s.volBoost,
+      plan: calcPlan(s, 'SELL'),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  const renderItem = (s, side) => {
+    const isBuy = side === 'BUY';
+    const p = s.plan;
+    const rangePct = Math.round(s.rangePos * 100);
+    return `
+      <div class="scan-item ${isBuy ? 'buy' : 'sell'}" data-scan-sym="${s.symbol}">
+        <div class="scan-head">
+          <div>
+            <span class="scan-sym">${s.symbol}</span>
+            <span class="badge badge-muted" style="font-size:9.5px;margin-left:4px;">${s.sector} ${s.secPct >= 0 ? '+' : ''}${s.secPct.toFixed(2)}%</span>
+          </div>
+          <span class="mono ${isBuy ? 'text-up' : 'text-down'}" style="font-weight:800;font-size:12.5px;">
+            ₹${fmtINR(s.ltp)} (${s.changePct >= 0 ? '+' : ''}${s.changePct}%)
+          </span>
+        </div>
+        <div class="scan-levels mono">
+          <span>Entry <b>₹${fmtINR(p.entry)}</b></span>
+          <span class="text-down">SL <b>₹${fmtINR(p.sl)}</b></span>
+          <span class="text-up">T1 <b>₹${fmtINR(p.t1)}</b></span>
+          <span class="text-up">T2 <b>₹${fmtINR(p.t2)}</b></span>
+        </div>
+        <div class="scan-foot">
+          <span class="text-muted mono" style="font-size:10.3px;">VWAP ₹${fmtINR(s.vwap)} · Vol ${fmtLakhs(s.volume)} · Range ${rangePct}%</span>
+          <button class="btn btn-xs ${isBuy ? 'btn-up' : 'btn-down'}" data-scan-paper="${s.symbol}" data-scan-side="${side}">
+            Paper ${side}
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  grid.innerHTML = `
+    <div class="scan-col">
+      <div class="scan-col-title text-up">▲ STRONG BUY (${buyPicks.length}) — Above VWAP &amp; Near High</div>
+      ${
+        buyPicks.length
+          ? buyPicks.map((s) => renderItem(s, 'BUY')).join('')
+          : '<div class="empty-state" style="padding:14px;">Abhi koi clean BUY setup filter pass nahi hua.</div>'
+      }
+    </div>
+    <div class="scan-col">
+      <div class="scan-col-title text-down">▼ STRONG SELL / SHORT (${sellPicks.length}) — Below VWAP &amp; Near Low</div>
+      ${
+        sellPicks.length
+          ? sellPicks.map((s) => renderItem(s, 'SELL')).join('')
+          : '<div class="empty-state" style="padding:14px;">Abhi koi clean SHORT setup filter pass nahi hua.</div>'
+      }
+    </div>
+  `;
+
+  grid.querySelectorAll('[data-scan-sym]').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const sym = card.getAttribute('data-scan-sym');
+      if (sym) {
+        selectChartSymbol(sym);
+        document.getElementById('intraday-chart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  });
+
+  grid.querySelectorAll('[data-scan-paper]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sym = btn.getAttribute('data-scan-paper');
+      const side = btn.getAttribute('data-scan-side');
+      const item = (side === 'BUY' ? buyPicks : sellPicks).find((x) => x.symbol === sym);
+      if (!item) return;
+      await openPaperTrade({
+        symbol: `${item.symbol} EQ`,
+        underlying: item.symbol,
+        spotSymbol: item.symbol,
+        segment: 'EQUITY',
+        action: side,
+        entry: item.plan.entry,
+        stopLoss: item.plan.sl,
+        target1: item.plan.t1,
+        qty: item.plan.qty,
+      });
+    });
+  });
 }
 
 function renderMoversTable(rows) {

@@ -1583,3 +1583,71 @@ td.strike-col {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
 }
+
+/* Best Intraday Scanner (Above / Below VWAP + Volume) */
+.intraday-scanner-card {
+  border-color: rgba(59, 130, 246, 0.3);
+  background: linear-gradient(180deg, rgba(17, 24, 39, 0.96), var(--bg-surface));
+}
+.scanner-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.scan-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scan-col-title {
+  font-size: 11.2px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.scan-item {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.scan-item:hover { background: var(--bg-hover); }
+.scan-item.buy { border-left: 3px solid var(--up); }
+.scan-item.sell { border-left: 3px solid var(--down); }
+.scan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.scan-sym {
+  font-weight: 800;
+  font-size: 13px;
+  color: #f8fafc;
+}
+.scan-levels {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.2px;
+  color: var(--text-secondary);
+}
+.scan-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.08);
+}
+@media (max-width: 960px) {
+  .scanner-grid { grid-template-columns: 1fr; }
+}
