@@ -424,15 +424,33 @@ function renderNiftyHero(payload) {
   // Trigger instant flashing banner + sound + desktop alert whenever NIFTY verdict flips into CE or PE
   if (state.lastHeroVerdict === undefined) {
     state.lastHeroVerdict = nifty.verdict;
+    state.sideAlertLog = state.sideAlertLog || [];
+    state.sideAlertLog.unshift({
+      time: nifty.updatedAt,
+      verdict: nifty.verdict,
+      label: nifty.verdictLabel,
+      contract: nifty.contract,
+      entry: nifty.entry,
+    });
     if (nifty.verdict === 'BUY_CE' || nifty.verdict === 'BUY_PE') {
       showLiveSignalBanner(nifty.verdict, nifty.contract, nifty.entry, nifty.stopLoss, nifty.target1, nifty.score, false);
     }
   } else if (state.lastHeroVerdict !== nifty.verdict) {
     state.lastHeroVerdict = nifty.verdict;
+    state.sideAlertLog = state.sideAlertLog || [];
+    state.sideAlertLog.unshift({
+      time: nifty.updatedAt,
+      verdict: nifty.verdict,
+      label: nifty.verdictLabel,
+      contract: nifty.contract,
+      entry: nifty.entry,
+    });
+    if (state.sideAlertLog.length > 5) state.sideAlertLog.pop();
     if (nifty.verdict === 'BUY_CE' || nifty.verdict === 'BUY_PE') {
       fireNiftyVerdictAlert(nifty, false);
     }
   }
+  renderNiftySideAlert(nifty, pro);
 
   const totalPts = Math.max(1, (nifty.bullScore || 0) + (nifty.bearScore || 0));
   const bullPct = Math.round(((nifty.bullScore || 0) / totalPts) * 100);
@@ -534,6 +552,100 @@ function renderNiftyHero(payload) {
     state.lastTvKey = '';
     drawMainChart();
     document.getElementById('tv-chart-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function renderNiftySideAlert(nifty, pro) {
+  const box = document.getElementById('nifty-side-alert');
+  if (!box || !nifty) return;
+  const isCall = nifty.verdict === 'BUY_CE';
+  const isPut = nifty.verdict === 'BUY_PE';
+  const cls = isCall ? 'text-up' : isPut ? 'text-down' : 'text-warn';
+  const actionTitle = isCall ? '▲ CALL LO (BUY CE)' : isPut ? '▼ PUT LO (BUY PE)' : '● WAIT — ABHI MAT LO';
+  const badgeCls = isCall ? 'badge-up' : isPut ? 'badge-down' : 'badge-warn';
+  const logs = state.sideAlertLog || [];
+
+  box.className = `card side-alert-card ${nifty.verdict}`;
+  box.innerHTML = `
+    <div class="side-alert-top">
+      <div>
+        <div class="level-label">Live NIFTY Alert</div>
+        <div class="side-action-big ${cls}">${actionTitle}</div>
+      </div>
+      <span class="badge ${badgeCls}">${nifty.score}/100</span>
+    </div>
+
+    <div class="side-contract-box">
+      <div>
+        <div class="level-label">Kya Lena Hai</div>
+        <div class="side-contract-name">${nifty.contract}</div>
+        <div class="text-muted" style="font-size:10.5px;">Lot: ${nifty.lotSize} qty · ${isCall || isPut ? 'Active Signal' : 'Watch Only'}</div>
+      </div>
+      <button class="btn btn-sm ${isCall ? 'btn-up' : isPut ? 'btn-down' : 'btn-ghost'}" id="side-paper-btn">
+        Paper ${nifty.optionType}
+      </button>
+    </div>
+
+    <div class="side-price-grid">
+      <div class="side-price-box">
+        <div class="lvl">Kitne Pe Lena (Entry)</div>
+        <div class="val">₹${fmtINR(nifty.entry)}</div>
+      </div>
+      <div class="side-price-box">
+        <div class="lvl">Stop Loss (SL)</div>
+        <div class="val text-down">₹${fmtINR(nifty.stopLoss)}</div>
+      </div>
+      <div class="side-price-box">
+        <div class="lvl">Target 1 (1:1.5)</div>
+        <div class="val text-up">₹${fmtINR(nifty.target1)}</div>
+      </div>
+      <div class="side-price-box">
+        <div class="lvl">Target 2 (1:2.25)</div>
+        <div class="val text-up">₹${fmtINR(nifty.target2)}</div>
+      </div>
+    </div>
+
+    <div class="text-secondary mono" style="font-size:11px;">
+      Risk/Lot: <b class="text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</b>
+      ${pro?.supertrend?.value ? ` · Index SL: <b>₹${fmtINR(pro.supertrend.value, 0)}</b>` : ''}
+    </div>
+
+    <div class="side-reasons">
+      ${(nifty.checks || [])
+        .map(
+          (c) => `<span class="badge ${c.status === 'CALL' ? 'badge-up' : c.status === 'PUT' ? 'badge-down' : 'badge-warn'}">${c.label}: ${c.status}</span>`
+        )
+        .join('')}
+    </div>
+
+    <div class="side-log">
+      <div class="level-label">Recent Alerts (${nifty.updatedAt} IST)</div>
+      ${
+        logs.length
+          ? logs
+              .map(
+                (l) => `<div class="side-log-item"><span class="${l.verdict === 'BUY_CE' ? 'text-up' : l.verdict === 'BUY_PE' ? 'text-down' : 'text-warn'}"><b>${l.label}</b> · ${l.contract}</span><span class="mono">₹${fmtINR(l.entry)} · ${l.time}</span></div>`
+              )
+              .join('')
+          : '<div class="text-muted" style="font-size:11px;">Monitoring live ticks…</div>'
+      }
+    </div>
+  `;
+
+  box.querySelector('#side-paper-btn')?.addEventListener('click', async () => {
+    await openPaperTrade({
+      symbol: nifty.contract,
+      underlying: 'NIFTY',
+      spotSymbol: 'NIFTY',
+      segment: 'OPTIONS',
+      optionStrike: nifty.strike,
+      optionType: nifty.optionType,
+      action: 'BUY',
+      entry: nifty.entry,
+      stopLoss: nifty.stopLoss,
+      target1: nifty.target1,
+      qty: nifty.lotSize,
+    });
   });
 }
 

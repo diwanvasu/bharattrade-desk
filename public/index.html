@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=11" />
+    <link rel="stylesheet" href="/styles.css?v=12" />
   </head>
   <body>
     <div class="app-shell">
@@ -130,15 +130,21 @@
               <div id="chart-guide-box" class="chart-guide-box"></div>
             </div>
 
-            <div class="card sector-card">
-              <div class="card-header">
-                <div>
-                  <h2 class="card-title">Sector Performance</h2>
-                  <div class="card-subtitle">Live weighted change across NSE indices</div>
-                </div>
+            <div class="sidebar-stack">
+              <div class="card side-alert-card" id="nifty-side-alert">
+                <div class="empty-state" style="padding:14px;">Loading live NIFTY Call / Put alert…</div>
               </div>
-              <div id="sector-bars" class="sector-bars"></div>
-              <div class="breadth-box" id="breadth-box"></div>
+
+              <div class="card sector-card">
+                <div class="card-header">
+                  <div>
+                    <h2 class="card-title">Sector Performance</h2>
+                    <div class="card-subtitle">Live weighted change across NSE indices</div>
+                  </div>
+                </div>
+                <div id="sector-bars" class="sector-bars"></div>
+                <div class="breadth-box" id="breadth-box"></div>
+              </div>
             </div>
           </div>
 
@@ -540,6 +546,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=11"></script>
+    <script type="module" src="/app.js?v=12"></script>
   </body>
 </html>

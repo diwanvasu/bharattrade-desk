@@ -1395,6 +1395,101 @@ td.strike-col {
   50% { box-shadow: 0 0 18px 2px rgba(255, 255, 255, 0.14); }
 }
 
+/* Side-by-Side Live NIFTY Trade Alert Box */
+.sidebar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.side-alert-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: linear-gradient(180deg, rgba(22, 32, 51, 0.96), var(--bg-surface));
+}
+.side-alert-card.BUY_CE {
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.12);
+}
+.side-alert-card.BUY_PE {
+  border-color: rgba(244, 63, 94, 0.65);
+  box-shadow: 0 0 20px rgba(244, 63, 94, 0.12);
+}
+.side-alert-card.WAIT {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.side-alert-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.side-action-big {
+  font-size: 16.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.side-contract-box {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 9px 11px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.side-contract-name {
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.side-price-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.side-price-box {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+.side-price-box .lvl {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.side-price-box .val {
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+  font-weight: 800;
+  margin-top: 2px;
+}
+.side-reasons {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.side-log {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.side-log-item {
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .tick-flash-up { color: #34d399 !important; transition: color 0.15s ease; }
 .tick-flash-down { color: #fb7185 !important; transition: color 0.15s ease; }
 
