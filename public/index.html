@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=8" />
+    <link rel="stylesheet" href="/styles.css?v=9" />
   </head>
   <body>
     <div class="app-shell">
@@ -45,29 +45,11 @@
         </div>
       </header>
 
-      <!-- Navigation Bar -->
+      <!-- Clean 3-Tab Simple Navigation Bar -->
       <nav class="nav-bar" role="tablist" aria-label="Dashboard sections">
         <button class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
-          Live Market
-        </button>
-        <button class="nav-tab" data-tab="picks" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m16 10-5 5-3-3"></path></svg>
-          Call/Put &amp; Best Stocks
-        </button>
-        <button class="nav-tab" data-tab="strategy" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4"></path><path d="m16.2 7.8 2.9-2.9"></path><path d="M18 12h4"></path><path d="m16.2 16.2 2.9 2.9"></path><path d="M12 18v4"></path><path d="m4.9 19.1 2.9-2.9"></path><path d="M2 12h4"></path><path d="m4.9 4.9 2.9 2.9"></path></svg>
-          Strategy &amp; Backtest
-        </button>
-        <button class="nav-tab" data-tab="fno" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="m19 9-5 5-4-4-3 3"></path></svg>
-          F&amp;O Analyzer
-          <span class="nav-badge" id="fo-alert-badge">0</span>
-        </button>
-        <button class="nav-tab" data-tab="signals" role="tab" aria-selected="false">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-          Buy / Sell &amp; SL
-          <span class="nav-badge" id="signals-count">0</span>
+          Live Dashboard
         </button>
         <button class="nav-tab" data-tab="ipo" role="tab" aria-selected="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"></path><path d="M5 20V8l7-5 7 5v12"></path><path d="M9 20v-6h6v6"></path></svg>
@@ -75,12 +57,12 @@
         </button>
         <button class="nav-tab" data-tab="paper" role="tab" aria-selected="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path></svg>
-          Paper &amp; Broker API
+          Paper &amp; Broker
           <span class="nav-badge nav-badge-subtle" id="open-pos-count">0</span>
         </button>
 
         <div class="nav-disclaimer" id="nav-disclaimer">
-          <span>Simulated / Mock data · Connect Angel One in Paper &amp; Broker API</span>
+          <span>ANGEL ONE LIVE · Personal analytics only</span>
         </div>
       </nav>
 
@@ -117,9 +99,9 @@
                     <button class="seg-btn" data-tf="1D">1D</button>
                   </div>
                   <div class="seg-group" id="chart-type-group" role="group" aria-label="Chart Type">
-                    <button class="seg-btn active" data-ctype="candles">Candles</button>
+                    <button class="seg-btn active" data-ctype="candles">Live Candles</button>
                     <button class="seg-btn" data-ctype="line">Line</button>
-                    <button class="seg-btn" data-ctype="tradingview">TradingView</button>
+                    <button class="seg-btn" data-ctype="tradingview" title="Full TradingView chart with Trendline, Support/Resistance, Fib & Brush drawing tools">Draw (TradingView)</button>
                   </div>
                 </div>
               </div>
@@ -144,7 +126,8 @@
 
               <div id="ohlc-strip" class="ohlc-strip"></div>
               <div id="intraday-chart" class="chart-container chart-container-lg"></div>
-              <div id="tv-chart-wrap" class="chart-container chart-container-lg" style="display:none;height:430px;"></div>
+              <div id="tv-chart-wrap" class="chart-container chart-container-lg" style="display:none;height:460px;"></div>
+              <div id="chart-guide-box" class="chart-guide-box"></div>
             </div>
 
             <div class="card sector-card">
@@ -163,8 +146,8 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title text-up">Top Gainers (Shares Up)</h2>
-                  <div class="card-subtitle">Momentum leaders · Click row to inspect chart</div>
+                  <h2 class="card-title text-up">Top 10 Gainers (Aaj Ki Best Companies)</h2>
+                  <div class="card-subtitle">Real NSE data (33 Nifty 50 stocks) · Click row to open live chart &amp; draw</div>
                 </div>
               </div>
               <div class="table-wrap" id="gainers-table"></div>
@@ -173,8 +156,8 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title text-down">Top Losers (Shares Down)</h2>
-                  <div class="card-subtitle">Weakest intraday setups · Click row to inspect chart</div>
+                  <h2 class="card-title text-down">Top 10 Losers (Aaj Ki Weak Companies)</h2>
+                  <div class="card-subtitle">Real NSE data (33 Nifty 50 stocks) · Click row to open live chart &amp; draw</div>
                 </div>
               </div>
               <div class="table-wrap" id="losers-table"></div>
@@ -557,6 +540,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=8"></script>
+    <script type="module" src="/app.js?v=9"></script>
   </body>
 </html>

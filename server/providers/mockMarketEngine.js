@@ -526,8 +526,8 @@ export class MockMarketEngine {
     const decliners = stocks.filter((s) => s.changePct < 0).length;
     const unchanged = stocks.length - advancers - decliners;
 
-    const topGainers = [...stocks].sort((a, b) => b.changePct - a.changePct).slice(0, 6);
-    const topLosers = [...stocks].sort((a, b) => a.changePct - b.changePct).slice(0, 6);
+    const topGainers = [...stocks].sort((a, b) => b.changePct - a.changePct).slice(0, 10);
+    const topLosers = [...stocks].sort((a, b) => a.changePct - b.changePct).slice(0, 10);
     const niftyChain = this.optionChains.get('NIFTY');
 
     return {

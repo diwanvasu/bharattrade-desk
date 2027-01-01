@@ -41,6 +41,21 @@ const DEFAULT_EQUITY_TOKENS = {
   BAJFINANCE: { token: '317', tradingsymbol: 'BAJFINANCE-EQ' },
   TATASTEEL: { token: '3499', tradingsymbol: 'TATASTEEL-EQ' },
   ADANIENT: { token: '25', tradingsymbol: 'ADANIENT-EQ' },
+  WIPRO: { token: '3787', tradingsymbol: 'WIPRO-EQ' },
+  HCLTECH: { token: '7229', tradingsymbol: 'HCLTECH-EQ' },
+  TECHM: { token: '13538', tradingsymbol: 'TECHM-EQ' },
+  NTPC: { token: '11630', tradingsymbol: 'NTPC-EQ' },
+  POWERGRID: { token: '14977', tradingsymbol: 'POWERGRID-EQ' },
+  ONGC: { token: '2475', tradingsymbol: 'ONGC-EQ' },
+  COALINDIA: { token: '20374', tradingsymbol: 'COALINDIA-EQ' },
+  TITAN: { token: '3506', tradingsymbol: 'TITAN-EQ' },
+  ASIANPAINT: { token: '236', tradingsymbol: 'ASIANPAINT-EQ' },
+  NESTLEIND: { token: '17963', tradingsymbol: 'NESTLEIND-EQ' },
+  JSWSTEEL: { token: '11723', tradingsymbol: 'JSWSTEEL-EQ' },
+  ULTRACEMCO: { token: '11532', tradingsymbol: 'ULTRACEMCO-EQ' },
+  DRREDDY: { token: '881', tradingsymbol: 'DRREDDY-EQ' },
+  CIPLA: { token: '694', tradingsymbol: 'CIPLA-EQ' },
+  BAJAJFINSV: { token: '16675', tradingsymbol: 'BAJAJFINSV-EQ' },
 };
 
 function round(val, digits = 2) {
@@ -1205,8 +1220,8 @@ export class AngelOneEngine {
     const advancers = stocks.filter((s) => s.changePct > 0).length;
     const decliners = stocks.filter((s) => s.changePct < 0).length;
     const unchanged = stocks.length - advancers - decliners;
-    const topGainers = [...stocks].sort((a, b) => b.changePct - a.changePct).slice(0, 6);
-    const topLosers = [...stocks].sort((a, b) => a.changePct - b.changePct).slice(0, 6);
+    const topGainers = [...stocks].sort((a, b) => b.changePct - a.changePct).slice(0, 10);
+    const topLosers = [...stocks].sort((a, b) => a.changePct - b.changePct).slice(0, 10);
     const niftyChain = this.optionChains.get('NIFTY');
 
     return {

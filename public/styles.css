@@ -1333,6 +1333,39 @@ td.strike-col {
   color: var(--text-secondary);
 }
 
+/* Simple Live Chart Understanding Guide */
+.chart-guide-box {
+  margin-top: 10px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.guide-live-line {
+  font-size: 12.2px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.guide-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.guide-mini {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+
 .empty-state {
   padding: 24px;
   text-align: center;

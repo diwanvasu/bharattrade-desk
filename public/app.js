@@ -385,7 +385,7 @@ function renderNiftyHero(payload) {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-sm ${nifty.optionType === 'CE' ? 'btn-up' : 'btn-down'}" id="hero-paper-btn">Paper ${nifty.optionType} (1 Lot)</button>
-        <button class="btn btn-sm btn-ghost" id="hero-chain-btn">Option Chain →</button>
+        <button class="btn btn-sm btn-primary" id="hero-draw-btn">Draw on NIFTY Chart</button>
       </div>
     </div>
 
@@ -432,7 +432,43 @@ function renderNiftyHero(payload) {
       qty: nifty.lotSize,
     });
   });
-  el.querySelector('#hero-chain-btn')?.addEventListener('click', () => switchTab('fno'));
+  el.querySelector('#hero-draw-btn')?.addEventListener('click', () => {
+    selectChartSymbol('NIFTY 50');
+    document.querySelectorAll('#chart-type-group .seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-ctype') === 'tradingview'));
+    state.chartType = 'tradingview';
+    state.lastTvKey = '';
+    drawMainChart();
+    document.getElementById('tv-chart-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function renderChartGuide(activeObj, nifty) {
+  const el = document.getElementById('chart-guide-box');
+  if (!el || !activeObj) return;
+  const aboveVwap = activeObj.ltp >= (activeObj.vwap || activeObj.ltp);
+  const emaBull = (activeObj.ema9 || activeObj.ltp) >= (activeObj.ema20 || activeObj.ltp);
+  const rsi = activeObj.rsi ?? 50;
+  const mood = aboveVwap && emaBull
+    ? { cls: 'text-up', text: `Buyers strong hain (${activeObj.symbol} VWAP ₹${fmtINR(activeObj.vwap)} ke upar hai & EMA9 > EMA20). Dips par Call (CE) / Buy setup dekhein.` }
+    : !aboveVwap && !emaBull
+    ? { cls: 'text-down', text: `Sellers strong hain (${activeObj.symbol} VWAP ₹${fmtINR(activeObj.vwap)} ke neeche hai & EMA9 < EMA20). Rallies par Put (PE) / Sell setup dekhein.` }
+    : { cls: 'text-warn', text: `Market sideways / mixed hai (${activeObj.symbol} VWAP ₹${fmtINR(activeObj.vwap)} ke aas-paas). Clear breakout tak WAIT karein (theta decay se bachein).` };
+  const rsiNote = rsi > 70 ? 'Overbought (70+) — chase mat karein' : rsi < 30 ? 'Oversold (30-) — panic sell mat karein' : rsi >= 54 ? 'Bullish momentum (54–70)' : rsi <= 46 ? 'Bearish momentum (30–46)' : 'Neutral zone (46–54)';
+
+  el.innerHTML = `
+    <div class="guide-live-line">
+      <span class="badge ${aboveVwap && emaBull ? 'badge-up' : !aboveVwap && !emaBull ? 'badge-down' : 'badge-warn'}">LIVE READING</span>
+      <span class="${mood.cls}" style="font-weight:600;">${mood.text}</span>
+    </div>
+    <div class="guide-pills">
+      <div class="guide-mini"><b class="text-up">Green / Red Candle:</b> Green = buyers jite (Close &gt; Open), Red = sellers jite. Lambi wick = price rejection.</div>
+      <div class="guide-mini"><b style="color:#f59e0b;">VWAP (₹${fmtINR(activeObj.vwap)}):</b> Iske upar = bullish bias, neeche = bearish bias.</div>
+      <div class="guide-mini"><b style="color:#38bdf8;">EMA 9 / 20:</b> Blue line Purple ke upar = uptrend, neeche = downtrend.</div>
+      <div class="guide-mini"><b>RSI (${rsi}):</b> ${rsiNote}.</div>
+      <div class="guide-mini"><b>Draw Tools:</b> Upar <b>Draw (TradingView)</b> dabake left toolbar se Trendline, Support/Resistance &amp; Fib draw karein.</div>
+      <div class="guide-mini"><b>F&amp;O Rules:</b> Prime time <b>09:30–11:30 &amp; 13:30–14:45 IST</b> · Max <b>2 trades/day</b> · Risk ≤ <b>1%</b>.</div>
+    </div>
+  `;
 }
 
 function renderOverview(payload) {
@@ -484,6 +520,7 @@ function renderOverview(payload) {
     chgEl.className = `change-chip mono ${activeObj.changePct >= 0 ? 'up' : 'down'}`;
     document.getElementById('chart-symbol-meta').textContent =
       `VWAP ₹${fmtINR(activeObj.vwap)} · EMA9 ₹${fmtINR(activeObj.ema9 || activeObj.ema20)} · EMA20 ₹${fmtINR(activeObj.ema20)} · RSI(14) ${activeObj.rsi} · High ₹${fmtINR(activeObj.high)} / Low ₹${fmtINR(activeObj.low)} · Updated ${new Date(snapshot.timestamp || Date.now()).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST`;
+    renderChartGuide(activeObj, payload?.foAlerts?.calls?.find((c) => c.key === 'NIFTY'));
   }
 
   // Sector bars
@@ -564,27 +601,27 @@ function renderMoversTable(rows) {
     <table>
       <thead>
         <tr>
-          <th>Symbol</th>
+          <th>#</th>
+          <th>Company</th>
           <th class="text-right">LTP (₹)</th>
           <th class="text-right">Chg %</th>
-          <th class="text-right">Vol</th>
-          <th class="text-right">RSI</th>
+          <th class="text-right">High / Low</th>
           <th>Trend</th>
           <th class="text-right">Quick</th>
         </tr>
       </thead>
       <tbody>
         ${rows
-      .map((s) => {
+      .map((s, i) => {
         const up = s.changePct >= 0;
         const badgeCls = s.trend.includes('Bull') ? 'badge-up' : s.trend.includes('Bear') ? 'badge-down' : 'badge-muted';
         return `
               <tr class="clickable" data-sym="${s.symbol}">
-                <td><b>${s.symbol}</b><div class="text-muted" style="font-size:10.5px;">${s.sector}</div></td>
-                <td class="text-right mono">${fmtINR(s.ltp)}</td>
-                <td class="text-right mono ${up ? 'text-up' : 'text-down'}" style="font-weight:600;">${up ? '+' : ''}${s.changePct}%</td>
-                <td class="text-right mono text-secondary">${s.volRatio}x</td>
-                <td class="text-right mono">${s.rsi}</td>
+                <td class="mono text-muted" style="font-weight:700;">${i + 1}</td>
+                <td><b>${s.symbol}</b><div class="text-muted" style="font-size:10.5px;">${s.name || s.sector}</div></td>
+                <td class="text-right mono" style="font-weight:600;">₹${fmtINR(s.ltp)}</td>
+                <td class="text-right mono ${up ? 'text-up' : 'text-down'}" style="font-weight:700;">${up ? '+' : ''}${s.changePct}%</td>
+                <td class="text-right mono text-secondary" style="font-size:11px;">${fmtINR(s.high, 0)} / ${fmtINR(s.low, 0)}</td>
                 <td><span class="badge ${badgeCls}">${s.trend}</span></td>
                 <td class="text-right">
                   <button class="btn btn-xs ${up ? 'btn-up' : 'btn-down'}" data-quick-trade="1" data-sym="${s.symbol}" data-action="${up ? 'BUY' : 'SELL'}">${up ? 'Buy' : 'Sell'}</button>
@@ -751,13 +788,15 @@ function renderFnoView() {
 
 function renderSignalsView(payload) {
   const { signals, portfolio } = payload;
-  document.getElementById('signals-count').textContent = signals.length;
+  const sigCountEl = document.getElementById('signals-count');
+  if (sigCountEl) sigCountEl.textContent = signals.length;
 
   const capInput = document.getElementById('risk-capital');
   const pctInput = document.getElementById('risk-pct');
-  if (document.activeElement !== capInput) capInput.value = portfolio.capital;
-  if (document.activeElement !== pctInput) pctInput.value = portfolio.riskPerTradePct;
-  document.getElementById('risk-amt-display').textContent = `₹${fmtINR(portfolio.riskPerTradeAmount, 0)}`;
+  if (capInput && document.activeElement !== capInput) capInput.value = portfolio.capital;
+  if (pctInput && document.activeElement !== pctInput) pctInput.value = portfolio.riskPerTradePct;
+  const riskDisp = document.getElementById('risk-amt-display');
+  if (riskDisp) riskDisp.textContent = `₹${fmtINR(portfolio.riskPerTradeAmount, 0)}`;
 
   const filtered = signals.filter((s) => {
     const segOk = state.signalSegment === 'ALL' || s.segment === state.signalSegment;
@@ -1527,8 +1566,11 @@ function renderTradingViewWidget() {
     theme: 'dark',
     style: '1',
     locale: 'en',
+    hide_side_toolbar: false,
     allow_symbol_change: true,
+    save_image: true,
     calendar: false,
+    studies: ['STD;VWAP', 'STD;RSI'],
     support_host: 'https://www.tradingview.com',
   };
   wrap.innerHTML = '';
@@ -1868,7 +1910,7 @@ function bindEvents() {
     toast(`Live tick interval updated to ${Number(e.target.value) / 1000}s.`, 'info');
   });
 
-  document.getElementById('btn-apply-risk').addEventListener('click', async () => {
+  document.getElementById('btn-apply-risk')?.addEventListener('click', async () => {
     const capital = Number(document.getElementById('risk-capital').value);
     const riskPerTradePct = Number(document.getElementById('risk-pct').value);
     await apiPost('/api/paper/settings', { capital, riskPerTradePct });
@@ -1927,11 +1969,11 @@ function bindEvents() {
     toast('Switched back to Mock Live feed.', 'info');
   });
 
-  document.getElementById('chk-sound-alert').addEventListener('change', (e) => {
+  document.getElementById('chk-sound-alert')?.addEventListener('change', (e) => {
     state.soundEnabled = e.target.checked;
   });
 
-  document.getElementById('btn-enable-notifs').addEventListener('click', async () => {
+  document.getElementById('btn-enable-notifs')?.addEventListener('click', async () => {
     if (typeof Notification === 'undefined') {
       toast('Desktop popups require HTTPS or localhost — in-app toast & sound chime are active!', 'warn');
       return;
@@ -1945,7 +1987,7 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('btn-test-fo-alert').addEventListener('click', async () => {
+  document.getElementById('btn-test-fo-alert')?.addEventListener('click', async () => {
     try {
       await apiPost('/api/fo-alerts/test', {});
     } catch (err) {
@@ -2009,7 +2051,7 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('btn-jump-fno').addEventListener('click', () => switchTab('fno'));
+  document.getElementById('btn-jump-fno')?.addEventListener('click', () => switchTab('fno'));
   document.getElementById('btn-run-backtest')?.addEventListener('click', runStrategyBacktest);
 
   document.querySelectorAll('#ipo-status-filters .pill').forEach((btn) => {

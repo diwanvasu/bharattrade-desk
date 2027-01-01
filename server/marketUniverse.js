@@ -36,6 +36,21 @@ export const STOCKS = [
   { symbol: 'BAJFINANCE', name: 'Bajaj Finance', sector: 'NBFC', basePrice: 7180.0, vol: 0.0023, beta: 1.32, lotSize: 125, strikeStep: 100, fno: true, avgVol: 1400000 },
   { symbol: 'TATASTEEL', name: 'Tata Steel', sector: 'Metal', basePrice: 148.75, vol: 0.0029, beta: 1.44, lotSize: 5500, strikeStep: 2.5, fno: true, avgVol: 36000000 },
   { symbol: 'ADANIENT', name: 'Adani Enterprises', sector: 'Infra', basePrice: 2496.0, vol: 0.0031, beta: 1.56, lotSize: 300, strikeStep: 50, fno: true, avgVol: 2900000 },
+  { symbol: 'WIPRO', name: 'Wipro Ltd', sector: 'IT', basePrice: 298.5, vol: 0.002, beta: 0.94, lotSize: 3000, strikeStep: 5, fno: true, avgVol: 9500000 },
+  { symbol: 'HCLTECH', name: 'HCL Technologies', sector: 'IT', basePrice: 1865.0, vol: 0.0018, beta: 0.9, lotSize: 350, strikeStep: 20, fno: true, avgVol: 3200000 },
+  { symbol: 'TECHM', name: 'Tech Mahindra', sector: 'IT', basePrice: 1692.0, vol: 0.0021, beta: 0.98, lotSize: 600, strikeStep: 20, fno: true, avgVol: 2400000 },
+  { symbol: 'NTPC', name: 'NTPC Ltd', sector: 'Energy', basePrice: 342.0, vol: 0.0019, beta: 0.95, lotSize: 1500, strikeStep: 5, fno: true, avgVol: 16500000 },
+  { symbol: 'POWERGRID', name: 'Power Grid Corp', sector: 'Energy', basePrice: 312.0, vol: 0.0017, beta: 0.85, lotSize: 1800, strikeStep: 5, fno: true, avgVol: 14200000 },
+  { symbol: 'ONGC', name: 'ONGC Ltd', sector: 'Energy', basePrice: 254.0, vol: 0.0024, beta: 1.15, lotSize: 2250, strikeStep: 5, fno: true, avgVol: 18000000 },
+  { symbol: 'COALINDIA', name: 'Coal India', sector: 'Energy', basePrice: 392.0, vol: 0.002, beta: 0.98, lotSize: 1050, strikeStep: 5, fno: true, avgVol: 9800000 },
+  { symbol: 'TITAN', name: 'Titan Company', sector: 'FMCG', basePrice: 3340.0, vol: 0.0018, beta: 0.96, lotSize: 175, strikeStep: 50, fno: true, avgVol: 1300000 },
+  { symbol: 'ASIANPAINT', name: 'Asian Paints', sector: 'FMCG', basePrice: 2345.0, vol: 0.0017, beta: 0.84, lotSize: 250, strikeStep: 20, fno: true, avgVol: 1900000 },
+  { symbol: 'NESTLEIND', name: 'Nestle India', sector: 'FMCG', basePrice: 2260.0, vol: 0.0014, beta: 0.62, lotSize: 200, strikeStep: 20, fno: true, avgVol: 900000 },
+  { symbol: 'JSWSTEEL', name: 'JSW Steel', sector: 'Metal', basePrice: 938.0, vol: 0.0024, beta: 1.28, lotSize: 675, strikeStep: 10, fno: true, avgVol: 3900000 },
+  { symbol: 'ULTRACEMCO', name: 'UltraTech Cement', sector: 'Infra', basePrice: 11420.0, vol: 0.0016, beta: 0.92, lotSize: 50, strikeStep: 100, fno: true, avgVol: 380000 },
+  { symbol: 'DRREDDY', name: 'Dr Reddys Labs', sector: 'Pharma', basePrice: 1315.0, vol: 0.0017, beta: 0.68, lotSize: 625, strikeStep: 20, fno: true, avgVol: 2100000 },
+  { symbol: 'CIPLA', name: 'Cipla Ltd', sector: 'Pharma', basePrice: 1495.0, vol: 0.0016, beta: 0.64, lotSize: 325, strikeStep: 20, fno: true, avgVol: 1700000 },
+  { symbol: 'BAJAJFINSV', name: 'Bajaj Finserv', sector: 'NBFC', basePrice: 1625.0, vol: 0.0021, beta: 1.22, lotSize: 500, strikeStep: 20, fno: true, avgVol: 2200000 },
 ];
 
 export const OPTION_CHAIN_SYMBOLS = [
