@@ -53,11 +53,13 @@ export function renderIntradayChart(container, candles, symbol, opts = {}) {
     showVolume = true,
     pivots = null,
     ohlcEl = null,
+    liveObj = null,
+    liveTimeStr = '',
   } = opts;
 
   const width = Math.max(container.clientWidth || 720, 340);
   const height = container.clientHeight || 365;
-  const pad = { top: 20, right: 76, bottom: 26, left: 10 };
+  const pad = { top: 42, right: 94, bottom: 26, left: 10 };
   const plotW = width - pad.left - pad.right;
   const volH = showVolume ? Math.round((height - pad.top - pad.bottom) * 0.2) : 0;
   const priceH = height - pad.top - pad.bottom - (showVolume ? volH + 10 : 0);
@@ -135,10 +137,14 @@ export function renderIntradayChart(container, candles, symbol, opts = {}) {
   // Price series: Candles OR Line
   let mainSeries = '';
   const last = candles[candles.length - 1];
-  const lastClose = last.close ?? last.price;
+  const lastClose = Number(liveObj?.ltp > 0 ? liveObj.ltp : last.close ?? last.price);
   const lastOpen = last.open ?? lastClose;
   const lastUp = lastClose >= lastOpen;
   const liveColor = lastUp ? '#10b981' : '#f43f5e';
+  const dayChg = Number(liveObj?.change ?? 0);
+  const dayChgPct = Number(liveObj?.changePct ?? 0);
+  const dayUp = dayChgPct >= 0;
+  const hudColor = liveObj ? (dayUp ? '#10b981' : '#f43f5e') : liveColor;
 
   if (chartType === 'candles') {
     const bodyW = Math.max(3, Math.min(13, stepX * 0.66));
@@ -194,12 +200,32 @@ export function renderIntradayChart(container, candles, symbol, opts = {}) {
        <path d="${pathFrom((c) => c.ema20 || c.close || c.price)}" fill="none" stroke="#a78bfa" stroke-width="1.25" opacity="0.85" />`
     : '';
 
-  // Live price dashed horizontal line + right axis pill
+  // Live price dashed horizontal line + pulsing candle dot + full-decimal right axis pill
+  const lastX = xAt(candles.length - 1);
   const lastY = yAt(lastClose);
   const liveTag = `
-    <line x1="${pad.left}" y1="${lastY.toFixed(1)}" x2="${width - pad.right}" y2="${lastY.toFixed(1)}" stroke="${liveColor}" stroke-width="1" stroke-dasharray="2,3" opacity="0.75" />
-    <rect x="${width - pad.right + 2}" y="${(lastY - 9).toFixed(1)}" width="70" height="18" rx="4" fill="${liveColor}" />
-    <text x="${width - pad.right + 37}" y="${(lastY + 3.8).toFixed(1)}" fill="#061014" font-size="10.2" font-weight="700" text-anchor="middle" font-family="JetBrains Mono, monospace">${fmtINR(lastClose, lastClose >= 1000 ? 0 : 2)}</text>
+    <line x1="${pad.left}" y1="${lastY.toFixed(1)}" x2="${width - pad.right}" y2="${lastY.toFixed(1)}" stroke="${liveColor}" stroke-width="1.25" stroke-dasharray="3,3" opacity="0.9" />
+    <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${liveColor}" opacity="0.95" />
+    <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="8" fill="${liveColor}" opacity="0.28">
+      <animate attributeName="r" values="4;11;4" dur="1.8s" repeatCount="indefinite" />
+      <animate attributeName="opacity" values="0.5;0;0.5" dur="1.8s" repeatCount="indefinite" />
+    </circle>
+    <rect x="${width - pad.right + 2}" y="${(lastY - 11).toFixed(1)}" width="88" height="22" rx="4" fill="${liveColor}" />
+    <text x="${width - pad.right + 46}" y="${(lastY + 3.8).toFixed(1)}" fill="#041013" font-size="10.8" font-weight="800" text-anchor="middle" font-family="JetBrains Mono, monospace">${fmtINR(lastClose, 2)}</text>
+  `;
+
+  const liveHudHtml = `
+    <div class="chart-live-hud ${dayUp ? 'up' : 'down'}">
+      <span class="chart-live-dot" style="background:${hudColor};box-shadow:0 0 8px ${hudColor};"></span>
+      <span class="chart-live-label">LIVE ${symbol}</span>
+      <span class="chart-live-price mono">₹${fmtINR(lastClose, 2)}</span>
+      ${
+        liveObj
+          ? `<span class="chart-live-chg mono" style="color:${dayUp ? '#34d399' : '#fb7185'};">${dayUp ? '+' : ''}${fmtINR(dayChg, 2)} (${dayUp ? '+' : ''}${dayChgPct.toFixed(2)}%)</span>`
+          : ''
+      }
+      ${liveTimeStr ? `<span class="chart-live-time mono">${liveTimeStr} IST</span>` : ''}
+    </div>
   `;
 
   // X-axis IST timestamps
@@ -212,6 +238,7 @@ export function renderIntradayChart(container, candles, symbol, opts = {}) {
   }
 
   container.innerHTML = `
+    ${liveHudHtml}
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}">
       ${gridLines.join('')}
       ${pivotLines.join('')}
@@ -333,6 +360,7 @@ export function renderOIDistributionChart(container, chain) {
     .join('');
 
   container.innerHTML = `
+    ${liveHudHtml}
     <svg class="chart-svg" viewBox="0 0 ${width} ${height}">
       ${grid.join('')}
       ${bars}

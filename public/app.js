@@ -1,4 +1,4 @@
-import { renderIntradayChart, renderOIDistributionChart } from './charts.js';
+import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=16';
 
 const state = {
   activeTab: 'overview',
@@ -1849,14 +1849,28 @@ function drawMainChart() {
       state.lastTvKey = tvKey;
       renderTradingViewWidget();
     }
+    updateTvLivePricePill();
     return;
   }
 
   if (tvWrap) tvWrap.style.display = 'none';
+  const tvPill = document.getElementById('tv-live-ltp-pill');
+  if (tvPill) tvPill.style.display = 'none';
   if (localWrap) localWrap.style.display = 'block';
   if (ohlcStrip) ohlcStrip.style.display = 'flex';
   if (indToggles) indToggles.style.display = 'flex';
   if (!state.candles.length) return;
+  const liveObj =
+    state.payload?.snapshot?.indices?.find((i) => i.symbol === state.selectedChartSymbol) ||
+    state.payload?.snapshot?.stocks?.find((s) => s.symbol === state.selectedChartSymbol) ||
+    null;
+  const liveTimeStr = new Date().toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  });
   renderIntradayChart(localWrap, state.candles, state.selectedChartSymbol, {
     chartType: state.chartType,
     tf: state.chartTimeframe,
@@ -1866,7 +1880,40 @@ function drawMainChart() {
     showVolume: state.showVolume,
     pivots: state.chartMeta?.pivots || null,
     ohlcEl: ohlcStrip,
+    liveObj,
+    liveTimeStr,
   });
+}
+
+function updateTvLivePricePill() {
+  const tvWrap = document.getElementById('tv-chart-wrap');
+  if (!tvWrap) return;
+  let pill = document.getElementById('tv-live-ltp-pill');
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.id = 'tv-live-ltp-pill';
+    pill.className = 'tv-live-pill';
+    tvWrap.appendChild(pill);
+  }
+  const liveObj =
+    state.payload?.snapshot?.indices?.find((i) => i.symbol === state.selectedChartSymbol) ||
+    state.payload?.snapshot?.stocks?.find((s) => s.symbol === state.selectedChartSymbol) ||
+    null;
+  if (!liveObj || !liveObj.ltp) {
+    pill.style.display = 'none';
+    return;
+  }
+  const up = Number(liveObj.changePct || 0) >= 0;
+  const timeStr = new Date().toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  });
+  pill.style.display = 'inline-flex';
+  pill.className = `tv-live-pill ${up ? 'up' : 'down'}`;
+  pill.innerHTML = `<span class="chart-live-dot" style="background:${up ? '#10b981' : '#f43f5e'};box-shadow:0 0 8px ${up ? '#10b981' : '#f43f5e'};"></span><span class="chart-live-label">ANGEL LIVE</span><b class="mono" style="font-size:13px;color:#fff;">₹${fmtINR(liveObj.ltp, 2)}</b><span class="mono" style="color:${up ? '#34d399' : '#fb7185'};font-size:11px;">${up ? '+' : ''}${Number(liveObj.changePct || 0).toFixed(2)}%</span><span class="chart-live-time mono">${timeStr}</span>`;
 }
 
 async function fetchCandles() {
