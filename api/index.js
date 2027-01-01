@@ -7,6 +7,7 @@ import { SignalAndPaperEngine } from '../server/signalEngine.js';
 import { FOAlertEngine } from '../server/foAlertEngine.js';
 import { getLiveIpos } from '../server/liveIpoService.js';
 import { analyzeStockPerformance } from '../server/stockAnalyzer.js';
+import { runOrbVwapStrategy } from '../server/strategyEngine.js';
 import { getIndianMarketStatus, computePivots, aggregateCandles } from '../server/marketClock.js';
 
 const mockEngine = new MockMarketEngine();
@@ -285,6 +286,28 @@ export default async function handler(req, res) {
       await ensureFreshData(provider);
       const engine = getActiveEngine(provider);
       return sendJson(res, 200, analyzeStockPerformance(engine, signalEngine.getPortfolioState().riskPerTradeAmount));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/strategy') {
+      const symbol = parsed.searchParams.get('symbol') || 'NIFTY 50';
+      const days = Math.max(5, Math.min(30, Number(parsed.searchParams.get('days')) || 15));
+      const capital = Math.max(10000, Number(parsed.searchParams.get('capital')) || 100000);
+      const riskPct = Math.max(0.25, Math.min(5, Number(parsed.searchParams.get('risk')) || 1.0));
+      const rrTarget = Math.max(1.2, Math.min(4, Number(parsed.searchParams.get('rr')) || 2.0));
+      const maxTradesPerDay = Math.max(1, Math.min(5, Number(parsed.searchParams.get('maxTrades')) || 2));
+
+      let bars = [];
+      let source = 'mock';
+      if (provider === 'angelone') {
+        bars = await angelEngine.getHistoricalCandles(symbol, '5m', days).catch(() => []);
+        if (bars.length) source = 'angelone';
+      }
+      if (!bars.length) {
+        bars = await yahooEngine.getHistoricalCandles(symbol, '15m').catch(() => []);
+        if (bars.length) source = 'yahoo';
+      }
+      const report = runOrbVwapStrategy(bars, { symbol, capital, riskPct, rrTarget, maxTradesPerDay });
+      return sendJson(res, 200, { ...report, source });
     }
 
     if (req.method === 'GET' && pathname === '/api/fo-alerts') {

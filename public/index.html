@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BharatTrade Desk — Personal Live Indian Market &amp; F&amp;O Dashboard</title>
-    <link rel="stylesheet" href="/styles.css?v=7" />
+    <link rel="stylesheet" href="/styles.css?v=8" />
   </head>
   <body>
     <div class="app-shell">
@@ -54,6 +54,10 @@
         <button class="nav-tab" data-tab="picks" role="tab" aria-selected="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m16 10-5 5-3-3"></path></svg>
           Call/Put &amp; Best Stocks
+        </button>
+        <button class="nav-tab" data-tab="strategy" role="tab" aria-selected="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4"></path><path d="m16.2 7.8 2.9-2.9"></path><path d="M18 12h4"></path><path d="m16.2 16.2 2.9 2.9"></path><path d="M12 18v4"></path><path d="m4.9 19.1 2.9-2.9"></path><path d="M2 12h4"></path><path d="m4.9 4.9 2.9 2.9"></path></svg>
+          Strategy &amp; Backtest
         </button>
         <button class="nav-tab" data-tab="fno" role="tab" aria-selected="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"></path><path d="m19 9-5 5-4-4-3 3"></path></svg>
@@ -213,6 +217,89 @@
               </div>
               <div class="picks-list" id="top-bearish-picks"></div>
             </div>
+          </div>
+        </section>
+
+        <!-- TAB: Pro Strategy & Real Backtest -->
+        <section id="tab-strategy" class="tab-panel">
+          <div class="card risk-bar">
+            <div>
+              <h2 class="card-title">ORB (15m) + VWAP + EMA(9/20) + RSI(14) — Real Backtester</h2>
+              <div class="card-subtitle">Tests exact rule-based intraday strategy on <b>real historical Angel One 5m OHLC candles</b> (after brokerage &amp; slippage) before risking real money</div>
+            </div>
+            <div class="risk-bar-controls">
+              <div class="input-group">
+                <label for="strat-symbol">Symbol</label>
+                <select id="strat-symbol" class="select-sm">
+                  <option value="NIFTY 50">NIFTY 50</option>
+                  <option value="BANKNIFTY">BANKNIFTY</option>
+                  <option value="FINNIFTY">FINNIFTY</option>
+                  <option value="RELIANCE">RELIANCE</option>
+                  <option value="HDFCBANK">HDFCBANK</option>
+                  <option value="ICICIBANK">ICICIBANK</option>
+                  <option value="SBIN">SBIN</option>
+                  <option value="TCS">TCS</option>
+                </select>
+              </div>
+              <div class="input-group">
+                <label for="strat-days">History Days</label>
+                <select id="strat-days" class="select-sm">
+                  <option value="7">7 Days</option>
+                  <option value="15" selected>15 Days</option>
+                  <option value="25">25 Days</option>
+                </select>
+              </div>
+              <div class="input-group">
+                <label for="strat-capital">Capital (₹)</label>
+                <input id="strat-capital" type="number" class="input-sm mono" value="100000" min="10000" step="10000" />
+              </div>
+              <div class="input-group">
+                <label for="strat-risk">Risk/Trade %</label>
+                <input id="strat-risk" type="number" class="input-sm mono" value="1" min="0.25" max="3" step="0.25" style="width:82px;" />
+              </div>
+              <div class="input-group">
+                <label for="strat-rr">Target R:R</label>
+                <select id="strat-rr" class="select-sm">
+                  <option value="1.5">1 : 1.5</option>
+                  <option value="2" selected>1 : 2.0</option>
+                  <option value="2.5">1 : 2.5</option>
+                </select>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-run-backtest">Run Backtest</button>
+            </div>
+          </div>
+
+          <div id="strat-live-card" class="card">
+            <div class="empty-state">Click <b>Run Backtest</b> (or switch here) to analyze real Angel One 5m candles…</div>
+          </div>
+
+          <div class="kpi-grid" id="strat-kpis"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Ready for Real Trading? (Objective Gate)</h2>
+                <div class="card-subtitle">Never switch from paper to real money until all 4 backtest checks + 20 forward paper trades pass</div>
+              </div>
+              <span class="badge badge-warn" id="strat-readiness-badge">Checking…</span>
+            </div>
+            <div class="hero-checks" id="strat-ready-checks"></div>
+            <div class="rules-grid">
+              <div class="rule-box"><b>Rule 1 — Max 2 Trades / Day:</b> Overtrading destroys profits via brokerage &amp; emotions.</div>
+              <div class="rule-box"><b>Rule 2 — Hard 1% Risk Cap:</b> Never risk more than ₹1,000 per ₹1,00,000 capital on one trade.</div>
+              <div class="rule-box"><b>Rule 3 — Prime Windows Only:</b> Trade 09:30–11:30 &amp; 13:30–14:45 IST (skip mid-day theta decay).</div>
+              <div class="rule-box"><b>Rule 4 — Start With 1 Lot Only:</b> Scale up only after 30 real trades stay profitable.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Backtest Trade-by-Trade Log</h2>
+                <div class="card-subtitle" id="strat-log-meta">After 0.04% round-trip brokerage, STT &amp; slippage estimate</div>
+              </div>
+            </div>
+            <div class="table-wrap" id="strat-trades-table"></div>
           </div>
         </section>
 
@@ -470,6 +557,6 @@
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=7"></script>
+    <script type="module" src="/app.js?v=8"></script>
   </body>
 </html>

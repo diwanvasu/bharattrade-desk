@@ -1651,6 +1651,8 @@ function switchTab(tabId) {
     fetchCandles();
   } else if (tabId === 'fno') {
     fetchOptionChain();
+  } else if (tabId === 'strategy') {
+    runStrategyBacktest();
   } else if (tabId === 'ipo') {
     renderIpos();
   } else if (tabId === 'paper') {
@@ -1659,6 +1661,155 @@ function switchTab(tabId) {
 }
 
 // Wire Events
+async function runStrategyBacktest() {
+  const sym = document.getElementById('strat-symbol')?.value || 'NIFTY 50';
+  const days = document.getElementById('strat-days')?.value || '15';
+  const capital = document.getElementById('strat-capital')?.value || '100000';
+  const risk = document.getElementById('strat-risk')?.value || '1';
+  const rr = document.getElementById('strat-rr')?.value || '2';
+
+  const liveEl = document.getElementById('strat-live-card');
+  const kpiEl = document.getElementById('strat-kpis');
+  const tableEl = document.getElementById('strat-trades-table');
+  const btn = document.getElementById('btn-run-backtest');
+  if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
+  if (liveEl) liveEl.innerHTML = `<div class="empty-state">Running ORB+VWAP+EMA+RSI backtest on ${sym} (${days} days real 5m candles)…</div>`;
+
+  try {
+    const r = await apiGet(`/api/strategy?symbol=${encodeURIComponent(sym)}&days=${days}&capital=${capital}&risk=${risk}&rr=${rr}`);
+    if (!r.ok || !r.metrics) {
+      if (liveEl) liveEl.innerHTML = `<div class="empty-state">${r.error || 'Not enough candles yet.'}</div>`;
+      return;
+    }
+    const ls = r.liveSetup;
+    const m = r.metrics;
+    const sigCls = ls?.bias === 'LONG' ? 'text-up' : ls?.bias === 'SHORT' ? 'text-down' : 'text-warn';
+
+    if (liveEl && ls) {
+      liveEl.innerHTML = `
+        <div class="hero-top">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="hero-verdict ${sigCls}">${ls.signal}</div>
+            <span class="badge badge-info">${r.symbol} · ${r.source.toUpperCase()}</span>
+            <span class="badge badge-muted">Long ${ls.longScore} · Short ${ls.shortScore}</span>
+            <span class="text-muted mono" style="font-size:11px;">${ls.date} ${ls.lastTime} IST</span>
+          </div>
+          <span class="pill-muted mono">OR High ₹${fmtINR(ls.orHigh)} · OR Low ₹${fmtINR(ls.orLow)}</span>
+        </div>
+        <div class="hero-mid">
+          <div class="hero-stat"><div class="level-label">Entry / LTP</div><div class="level-val">₹${fmtINR(ls.entry)}</div></div>
+          <div class="hero-stat"><div class="level-label">Stop Loss</div><div class="level-val text-down">₹${fmtINR(ls.stopLoss)}</div></div>
+          <div class="hero-stat"><div class="level-label">Target 1 (1:1.5)</div><div class="level-val text-up">₹${fmtINR(ls.target1)}</div></div>
+          <div class="hero-stat"><div class="level-label">Target 2 (1:${r.params.rrTarget})</div><div class="level-val text-up">₹${fmtINR(ls.target2)}</div></div>
+          <div class="hero-stat"><div class="level-label">VWAP / EMA9 / 20</div><div class="level-val" style="font-size:11.5px;">₹${fmtINR(ls.vwap, 0)} / ${fmtINR(ls.ema9, 0)} / ${fmtINR(ls.ema20, 0)}</div></div>
+          <div class="hero-stat"><div class="level-label">RSI(14) · Qty</div><div class="level-val">${ls.rsi} <span class="text-muted" style="font-size:11px;">· ${ls.suggestedQty} eq</span></div></div>
+        </div>
+        <div class="hero-checks">
+          ${ls.checklist
+            .map(
+              (c) => `<div class="hero-chk-pill"><span class="fo-dot ${c.status === 'LONG' || c.status === 'PASS' ? 'CALL' : c.status === 'SHORT' ? 'PUT' : 'WAIT'}"></span><b>${c.rule}:</b> <span class="text-muted">${c.detail}</span></div>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Net P&amp;L (After Costs)</div>
+          <div class="kpi-value ${m.netPnl >= 0 ? 'text-up' : 'text-down'}">${m.netPnl >= 0 ? '+' : ''}₹${fmtINR(m.netPnl, 0)}</div>
+          <div class="kpi-sub">Return: ${m.returnPct >= 0 ? '+' : ''}${m.returnPct}% over ${r.daysAnalyzed} trading days</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Win Rate</div>
+          <div class="kpi-value ${m.winRate >= 42 ? 'text-up' : 'text-warn'}">${m.winRate}%</div>
+          <div class="kpi-sub">${m.wins} Wins / ${m.losses} Losses (${m.totalTrades} trades)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Profit Factor</div>
+          <div class="kpi-value ${m.profitFactor >= 1.3 ? 'text-up' : m.profitFactor >= 1 ? 'text-warn' : 'text-down'}">${m.profitFactor}</div>
+          <div class="kpi-sub">Target ≥ 1.30 before real trading</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Max Drawdown</div>
+          <div class="kpi-value ${m.maxDrawdownPct <= 8 ? 'text-up' : 'text-down'}">${m.maxDrawdownPct}%</div>
+          <div class="kpi-sub">Peak-to-trough: ₹${fmtINR(m.maxDrawdownAmt, 0)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg Win / Avg Loss</div>
+          <div class="kpi-value" style="font-size:16px;"><span class="text-up">₹${fmtINR(m.avgWin, 0)}</span> / <span class="text-down">₹${fmtINR(m.avgLoss, 0)}</span></div>
+          <div class="kpi-sub">${r.barsAnalyzed} OHLC candles analyzed</div>
+        </div>
+      `;
+    }
+
+    const rBadge = document.getElementById('strat-readiness-badge');
+    if (rBadge) {
+      rBadge.textContent = m.readiness;
+      rBadge.className = `badge ${m.readiness.startsWith('BACKTEST PASSED') ? 'badge-up' : m.readiness.startsWith('MIXED') ? 'badge-warn' : 'badge-down'}`;
+    }
+    const rChecks = document.getElementById('strat-ready-checks');
+    if (rChecks) {
+      rChecks.innerHTML = m.readyChecks
+        .map(
+          (c) => `<div class="hero-chk-pill"><span class="fo-dot ${c.passed ? 'CALL' : 'PUT'}"></span><b>${c.label}:</b> <span class="mono">${c.value}</span></div>`
+        )
+        .join('');
+    }
+
+    const meta = document.getElementById('strat-log-meta');
+    if (meta) {
+      meta.textContent = `${r.symbol} · ${r.daysAnalyzed} trading days · ${r.barsAnalyzed} real candles · Includes 0.04% brokerage + STT + slippage estimate`;
+    }
+
+    if (tableEl) {
+      tableEl.innerHTML = !r.trades.length
+        ? '<div class="empty-state">No trades triggered in this window under strict 4/4 confluence rules. Try 15 or 25 days.</div>'
+        : `
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Side</th>
+                <th class="text-right">Entry</th>
+                <th class="text-right">SL</th>
+                <th class="text-right">Target</th>
+                <th class="text-right">Exit</th>
+                <th>Result</th>
+                <th class="text-right">Pts</th>
+                <th class="text-right">Net P&amp;L</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${r.trades
+                .map(
+                  (t) => `
+                <tr>
+                  <td class="mono">${t.date}</td>
+                  <td class="mono text-secondary">${t.entryTime} → ${t.exitTime}</td>
+                  <td><span class="badge ${t.side === 'LONG' ? 'badge-up' : 'badge-down'}">${t.side}</span></td>
+                  <td class="text-right mono">₹${fmtINR(t.entry)}</td>
+                  <td class="text-right mono text-down">₹${fmtINR(t.sl)}</td>
+                  <td class="text-right mono text-up">₹${fmtINR(t.target)}</td>
+                  <td class="text-right mono">₹${fmtINR(t.exitPrice)}</td>
+                  <td><span class="badge ${t.result === 'Target Hit' ? 'badge-up' : t.result === 'SL Hit' ? 'badge-down' : 'badge-muted'}">${t.result}</span></td>
+                  <td class="text-right mono ${t.points >= 0 ? 'text-up' : 'text-down'}">${t.points >= 0 ? '+' : ''}${t.points}</td>
+                  <td class="text-right mono ${t.pnl >= 0 ? 'text-up' : 'text-down'}" style="font-weight:700;">${t.pnl >= 0 ? '+' : ''}₹${fmtINR(t.pnl, 0)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`;
+    }
+  } catch (err) {
+    if (liveEl) liveEl.innerHTML = `<div class="empty-state">Error running backtest: ${err.message}</div>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Run Backtest'; }
+  }
+}
+
 function bindEvents() {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
@@ -1859,6 +2010,7 @@ function bindEvents() {
   });
 
   document.getElementById('btn-jump-fno').addEventListener('click', () => switchTab('fno'));
+  document.getElementById('btn-run-backtest')?.addEventListener('click', runStrategyBacktest);
 
   document.querySelectorAll('#ipo-status-filters .pill').forEach((btn) => {
     btn.addEventListener('click', () => {

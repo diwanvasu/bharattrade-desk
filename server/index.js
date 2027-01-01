@@ -13,6 +13,7 @@ import { FOAlertEngine } from './foAlertEngine.js';
 import { getIndianMarketStatus, computePivots, aggregateCandles } from './marketClock.js';
 import { getLiveIpos } from './liveIpoService.js';
 import { analyzeStockPerformance } from './stockAnalyzer.js';
+import { runOrbVwapStrategy } from './strategyEngine.js';
 
 loadEnv();
 
@@ -362,6 +363,32 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/stock-picks') {
       const engine = getActiveEngine();
       return sendJson(res, 200, analyzeStockPerformance(engine, signalEngine.getPortfolioState().riskPerTradeAmount));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/strategy') {
+      const symbol = parsed.searchParams.get('symbol') || 'NIFTY 50';
+      const days = Math.max(5, Math.min(30, Number(parsed.searchParams.get('days')) || 15));
+      const capital = Math.max(10000, Number(parsed.searchParams.get('capital')) || signalEngine.getPortfolioState().capital);
+      const riskPct = Math.max(0.25, Math.min(5, Number(parsed.searchParams.get('risk')) || 1.0));
+      const rrTarget = Math.max(1.2, Math.min(4, Number(parsed.searchParams.get('rr')) || 2.0));
+      const maxTradesPerDay = Math.max(1, Math.min(5, Number(parsed.searchParams.get('maxTrades')) || 2));
+
+      let bars = [];
+      let source = 'mock';
+      if (activeProvider === 'angelone') {
+        bars = await angelEngine.getHistoricalCandles(symbol, '5m', days).catch(() => []);
+        if (bars.length) source = 'angelone';
+      }
+      if (!bars.length && activeProvider !== 'mock') {
+        bars = await yahooEngine.getHistoricalCandles(symbol, '15m').catch(() => []);
+        if (bars.length) source = 'yahoo';
+      }
+      if (!bars.length) {
+        bars = mockEngine.getCandles(symbol);
+        source = 'mock';
+      }
+      const report = runOrbVwapStrategy(bars, { symbol, capital, riskPct, rrTarget, maxTradesPerDay });
+      return sendJson(res, 200, { ...report, source });
     }
 
     if (req.method === 'GET' && pathname === '/api/fo-alerts') {

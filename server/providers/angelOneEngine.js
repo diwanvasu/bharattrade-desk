@@ -574,7 +574,7 @@ export class AngelOneEngine {
    * Fetches real Angel One historical OHLCV candles via /historical/v1/getCandleData
    * for timeframes: 1m | 5m | 15m | 1D.
    */
-  async getHistoricalCandles(symbol = 'NIFTY 50', tf = '5m') {
+  async getHistoricalCandles(symbol = 'NIFTY 50', tf = '5m', daysBackOverride = null) {
     if (!this.idxTokens.has(symbol) && !this.eqTokens.has(symbol)) {
       await this.ensureScripMaster();
     }
@@ -588,8 +588,14 @@ export class AngelOneEngine {
       '15M': { interval: 'FIFTEEN_MINUTE', daysBack: 7, ttl: 45_000 },
       '1D': { interval: 'ONE_DAY', daysBack: 120, ttl: 300_000 },
     };
-    const cfg = intervalMap[normTf] || intervalMap['5M'];
-    const cacheKey = `${symbol}|${normTf}`;
+    const baseCfg = intervalMap[normTf] || intervalMap['5M'];
+    const isBacktest = Boolean(daysBackOverride && daysBackOverride > baseCfg.daysBack);
+    const cfg = {
+      interval: baseCfg.interval,
+      daysBack: isBacktest ? Math.min(35, Number(daysBackOverride)) : baseCfg.daysBack,
+      ttl: isBacktest ? 180_000 : baseCfg.ttl,
+    };
+    const cacheKey = isBacktest ? `${symbol}|${normTf}|BT${cfg.daysBack}` : `${symbol}|${normTf}`;
     const cached = this.histCache.get(cacheKey);
     const liveObj = this.indices.get(symbol) || this.stocks.get(symbol);
     const liveLtp = liveObj?.ltp > 0 ? liveObj.ltp : 0;
@@ -668,7 +674,7 @@ export class AngelOneEngine {
     // Parse [timestamp, open, high, low, close, volume]
     let cumPV = 0;
     let cumV = 0;
-    const raw = data.data.slice(-90);
+    const raw = isBacktest ? data.data.slice(-2200) : data.data.slice(-90);
     const closes = [];
     const out = raw.map((row) => {
       const ts = new Date(row[0]);
@@ -703,7 +709,7 @@ export class AngelOneEngine {
     this.histCache.set(cacheKey, { fetchedAt: Date.now(), candles: out });
 
     // Sync real intraday indicators (VWAP, EMA9, EMA20, RSI) onto the live index/stock object
-    if (normTf === '5M' && liveObj && out.length >= 15) {
+    if (!isBacktest && normTf === '5M' && liveObj && out.length >= 15) {
       const lastBar = out[out.length - 1];
       const allCloses = out.map((b) => b.close);
       if (lastBar.vwap > 0) liveObj.vwap = lastBar.vwap;
