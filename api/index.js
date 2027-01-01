@@ -151,20 +151,36 @@ async function ensureFreshData(provider) {
       ensureSyntheticOptionChain(angelEngine, 'NIFTY');
       ensureSyntheticOptionChain(angelEngine, 'BANKNIFTY');
 
-      // Compute institutional Strict 6-Gate signal from real 5m candles + real live Angel One NFO option LTP
+      // Compute institutional Strict 8-Gate signal from real 5m candles + official Angel One NFO LTP, Greeks, PCR, VIX & Breadth
       if (!cachedProNifty || !lastProNiftyAt || now - lastProNiftyAt >= 20_000) {
         lastProNiftyAt = now;
         const bars5d = await angelEngine.getHistoricalCandles('NIFTY 50', '5m', 5).catch(() => []);
         const spot = angelEngine.indices.get('NIFTY 50')?.ltp || 0;
         const oc = angelEngine.getOptionChain('NIFTY');
-        const preliminary = analyzeProNifty(bars5d, spot, oc, 75, null);
+        const snapQuick = angelEngine.getSnapshot();
+        const vix = angelEngine.indices.get('INDIA VIX')?.ltp || 0;
+        const baseCtx = {
+          vix,
+          advancers: snapQuick?.breadth?.advancers ?? -1,
+          decliners: snapQuick?.breadth?.decliners ?? -1,
+          realPcr: null,
+          pcrSource: null,
+          greek: null,
+        };
+        const preliminary = analyzeProNifty(bars5d, spot, oc, 75, null, baseCtx);
         if (preliminary) {
-          const liveOptQuote = await angelEngine
-            .getLiveOptionQuote('NIFTY', preliminary.strike, preliminary.optionType)
-            .catch(() => null);
-          cachedProNifty = liveOptQuote
-            ? analyzeProNifty(bars5d, spot, oc, 75, liveOptQuote)
-            : preliminary;
+          const [liveOptQuote, pcrObj, greekObj] = await Promise.all([
+            angelEngine.getLiveOptionQuote('NIFTY', preliminary.strike, preliminary.optionType).catch(() => null),
+            angelEngine.getLiveNiftyPCR().catch(() => null),
+            angelEngine.getLiveOptionGreeks('NIFTY', preliminary.strike, preliminary.optionType).catch(() => null),
+          ]);
+          const fullCtx = {
+            ...baseCtx,
+            realPcr: pcrObj?.pcr ?? null,
+            pcrSource: pcrObj?.source || null,
+            greek: greekObj || null,
+          };
+          cachedProNifty = analyzeProNifty(bars5d, spot, oc, 75, liveOptQuote, fullCtx);
         }
       } else {
         const liveSpot = angelEngine.indices.get('NIFTY 50')?.ltp;

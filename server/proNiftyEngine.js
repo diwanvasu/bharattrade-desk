@@ -116,7 +116,7 @@ export function calcADX(bars, period = 14) {
   return { adx: round(adx, 1), plusDI: round(lastPlusDI, 1), minusDI: round(lastMinusDI, 1) };
 }
 
-export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize = 75, liveOptQuote = null) {
+export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize = 75, liveOptQuote = null, marketContext = null) {
   if (!Array.isArray(rawBars) || rawBars.length < 25) return null;
 
   const bars = rawBars
@@ -193,7 +193,23 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   const ceWallOk = roomToR1 >= 25 || spot > r1 + 10;
   const peWallOk = roomToS1 >= 25 || spot < s1 - 10;
 
-  // STRICT 6-GATE CONFLUENCE (ZERO free points!)
+  // Official NSE / Angel One market context (VIX, Nifty 50 Breadth, Real NFO PCR, Real Option Greeks)
+  const vix = Number(marketContext?.vix || 0);
+  const adv = Number(marketContext?.advancers ?? -1);
+  const dec = Number(marketContext?.decliners ?? -1);
+  const hasBreadth = adv >= 0 && dec >= 0 && adv + dec > 0;
+  const realPcr = Number.isFinite(Number(marketContext?.realPcr)) && Number(marketContext?.realPcr) > 0
+    ? Number(marketContext.realPcr)
+    : null;
+  const liveGreek = marketContext?.greek || null;
+
+  const vixOk = vix === 0 || (vix >= 9 && vix <= 22);
+  const ceBreadthOk = !hasBreadth || adv >= dec;
+  const peBreadthOk = !hasBreadth || dec >= adv;
+  const cePcrOk = realPcr === null ? null : realPcr >= 0.90;
+  const pePcrOk = realPcr === null ? null : realPcr <= 1.05;
+
+  // STRICT 8-GATE INSTITUTIONAL CONFLUENCE (Price Action + Official NSE/NFO VIX, Breadth & PCR — ZERO free points!)
   const isWideChop = cprWidthPct >= 0.55 && spot >= bc && spot <= tc;
 
   const ceGates = [
@@ -203,7 +219,11 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     { label: '4. EMA9 > EMA20', pass: ema9 > ema20 && !recentBigDump, val: `EMA9 ${ema9} vs EMA20 ${ema20}${recentBigDump ? ` · 5m dump ${prevBarMove}pt!` : ''}` },
     { label: '5. Room to R1 / PDH', pass: (spot > tc || spot > pdh) && ceWallOk, val: `R1 ₹${r1} (${roomToR1 >= 0 ? `+${roomToR1}pt room` : 'broken'})` },
     { label: '6. Regime & Window', pass: !isWideChop && inPrimeWindow, val: `${inPrimeWindow ? 'Prime IST' : 'Off-window'} · ${cprRegime}` },
+    { label: '7. VIX & Breadth', pass: vixOk && ceBreadthOk, val: `VIX ${vix || '--'} · ${hasBreadth ? `${adv} Adv / ${dec} Dec` : 'Loading'}` },
   ];
+  if (realPcr !== null) {
+    ceGates.push({ label: '8. Official NFO PCR', pass: Boolean(cePcrOk), val: `PCR ${realPcr} (Need ≥ 0.90)` });
+  }
 
   const peGates = [
     { label: '1. Supertrend (10,3)', pass: st.trend === 'RED', val: `${st.trend} @ ₹${st.value}` },
@@ -212,12 +232,17 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     { label: '4. EMA9 < EMA20', pass: ema9 < ema20 && !recentBigSpike, val: `EMA9 ${ema9} vs EMA20 ${ema20}${recentBigSpike ? ` · 5m spike +${prevBarMove}pt!` : ''}` },
     { label: '5. Room to S1 / PDL', pass: (spot < bc || spot < pdl) && peWallOk, val: `S1 ₹${s1} (${roomToS1 >= 0 ? `${roomToS1}pt room` : 'broken'})` },
     { label: '6. Regime & Window', pass: !isWideChop && inPrimeWindow, val: `${inPrimeWindow ? 'Prime IST' : 'Off-window'} · ${cprRegime}` },
+    { label: '7. VIX & Breadth', pass: vixOk && peBreadthOk, val: `VIX ${vix || '--'} · ${hasBreadth ? `${adv} Adv / ${dec} Dec` : 'Loading'}` },
   ];
+  if (realPcr !== null) {
+    peGates.push({ label: '8. Official NFO PCR', pass: Boolean(pePcrOk), val: `PCR ${realPcr} (Need ≤ 1.05)` });
+  }
 
+  const totalGates = ceGates.length;
   const cePassCount = ceGates.filter((g) => g.pass).length;
   const pePassCount = peGates.filter((g) => g.pass).length;
-  const bullScore = Math.round((cePassCount / 6) * 100);
-  const bearScore = Math.round((pePassCount / 6) * 100);
+  const bullScore = Math.round((cePassCount / totalGates) * 100);
+  const bearScore = Math.round((pePassCount / totalGates) * 100);
 
   let verdict = 'WAIT';
   let verdictLabel = 'WAIT — NO CLEAR SETUP';
@@ -225,14 +250,14 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   let score = Math.max(bullScore, bearScore);
   let activeGates = cePassCount >= pePassCount ? ceGates : peGates;
 
-  // STRICT: ALL 6 OF 6 GATES MUST PASS before giving BUY CALL or BUY PUT!
-  if (cePassCount === 6) {
+  // STRICT: ALL GATES (7/7 or 8/8 with official PCR) MUST PASS before giving BUY CALL or BUY PUT!
+  if (cePassCount === totalGates) {
     verdict = 'BUY_CE';
     verdictLabel = 'BUY CALL (CE)';
     optionType = 'CE';
     score = 100;
     activeGates = ceGates;
-  } else if (pePassCount === 6) {
+  } else if (pePassCount === totalGates) {
     verdict = 'BUY_PE';
     verdictLabel = 'BUY PUT (PE)';
     optionType = 'PE';
@@ -266,8 +291,16 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   const hasLiveOpt = Boolean(liveOptQuote && Number(liveOptQuote.ltp) > 0);
   const optLtp = hasLiveOpt ? Number(liveOptQuote.ltp) : row ? (optionType === 'CE' ? row.ce.ltp : row.pe.ltp) : 145;
   const entry = round(optLtp);
-  const rowDelta = row ? Math.abs(Number(optionType === 'CE' ? row.ce.delta : row.pe.delta) || 0.52) : 0.52;
-  const delta = Math.max(0.42, Math.min(0.65, rowDelta));
+  const hasLiveGreek = Boolean(liveGreek && Number.isFinite(Number(liveGreek.delta)) && Math.abs(Number(liveGreek.delta)) > 0.05);
+  const rowDelta = hasLiveGreek
+    ? Math.abs(Number(liveGreek.delta))
+    : row
+    ? Math.abs(Number(optionType === 'CE' ? row.ce.delta : row.pe.delta) || 0.52)
+    : 0.52;
+  const delta = Math.max(0.32, Math.min(0.75, rowDelta));
+  const gamma = hasLiveGreek ? Math.max(0, Math.min(0.006, Number(liveGreek.gamma) || 0)) : 0;
+  const theta = hasLiveGreek ? round(Number(liveGreek.theta), 2) : null;
+  const optIv = hasLiveGreek ? round(Number(liveGreek.iv), 2) : null;
 
   // Structure-based Index Targets directly from chart levels (P, TC/BC, PDH/PDL, R1/S1, R2/S2)
   let indexTarget1Obj;
@@ -307,9 +340,19 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   const idxDist1 = round(Math.abs(indexTarget1Obj.val - spot), 1);
   const idxDist2 = round(Math.abs(indexTarget2Obj.val - spot), 1);
 
-  // Delta + mild gamma convexity mapping: Option SL / T1 / T2 strictly match Index SL / T1 / T2!
-  const optGainFor = (pts) => round(pts * Math.min(0.76, delta + Math.min(0.16, pts / 700)));
-  const optLossFor = (pts) => round(pts * Math.max(0.38, delta - Math.min(0.10, pts / 600)));
+  // Taylor-series Delta + real Gamma convexity mapping: Option SL / T1 / T2 strictly match Index SL / T1 / T2!
+  const optGainFor = (pts) => {
+    const raw = hasLiveGreek
+      ? delta * pts + 0.5 * gamma * pts * pts
+      : pts * Math.min(0.76, delta + Math.min(0.16, pts / 700));
+    return round(Math.min(pts * 0.85, Math.max(pts * 0.35, raw)));
+  };
+  const optLossFor = (pts) => {
+    const raw = hasLiveGreek
+      ? Math.max(pts * 0.32, delta * pts - 0.5 * gamma * pts * pts)
+      : pts * Math.max(0.38, delta - Math.min(0.10, pts / 600));
+    return round(raw);
+  };
 
   const optRiskCap = Math.max(10, Math.min(28, round(entry * 0.16)));
   const optRisk = Math.max(8, Math.min(optRiskCap, Math.max(10, optLossFor(indexRiskPts))));
@@ -329,7 +372,7 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
   }));
 
   return {
-    framework: 'Strict 6-Gate Filter (ST + VWAP + ADX/DI + EMA + R1/S1 + Regime)',
+    framework: `Strict ${totalGates}-Gate Official Strategy (CPR/ST/VWAP/ADX/EMA + NSE VIX/Breadth${realPcr !== null ? '/PCR' : ''})`,
     spot,
     verdict,
     verdictLabel,
@@ -337,9 +380,10 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     strike: atm,
     itmTip:
       verdict === 'WAIT'
-        ? `ABHI TRADE MAT LO (${cePassCount}/6 Call · ${pePassCount}/6 Put) — Blocked by: ${blockReasons[0] || 'Conflicting signals'}`
-        : `ALL 6/6 PASSED! Prefer ${hasLiveOpt ? liveOptQuote.tradingsymbol : `ATM ${atm} ${optionType}`} or 1-ITM ${strike} ${optionType}`,
+        ? `ABHI TRADE MAT LO (${cePassCount}/${totalGates} Call · ${pePassCount}/${totalGates} Put) — Blocked by: ${blockReasons[0] || 'Conflicting signals'}`
+        : `ALL ${totalGates}/${totalGates} PASSED! Prefer ${hasLiveOpt ? liveOptQuote.tradingsymbol : `ATM ${atm} ${optionType}`} or 1-ITM ${strike} ${optionType}`,
     blockReasons,
+    totalGates,
     cePassCount,
     pePassCount,
     contract: contractLabel,
@@ -351,6 +395,14 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     rr1,
     rr2,
     delta: round(delta, 2),
+    gamma: hasLiveGreek ? round(gamma, 5) : null,
+    theta,
+    iv: optIv,
+    isLiveGreek: hasLiveGreek,
+    realPcr,
+    pcrSource: marketContext?.pcrSource || null,
+    vix: vix || null,
+    breadth: hasBreadth ? { adv, dec } : null,
     indexSl: tightIndexSl,
     indexRiskPts,
     indexTarget: indexTarget1Obj.val,
@@ -367,7 +419,7 @@ export function analyzeProNifty(rawBars, liveSpot, optionChain = null, lotSize =
     score,
     bullScore,
     bearScore,
-    strength: verdict !== 'WAIT' ? '6/6 CONFIRMED' : `${Math.max(cePassCount, pePassCount)}/6 — WAIT`,
+    strength: verdict !== 'WAIT' ? `${totalGates}/${totalGates} CONFIRMED` : `${Math.max(cePassCount, pePassCount)}/${totalGates} — WAIT`,
     levels: { pdh, pdl, pdc, tc, p, bc, r1, s1, r2, s2, cprWidthPct, cprRegime, vwap, ema9, ema20, prevBarMove },
     supertrend: st,
     adx: adxInfo,

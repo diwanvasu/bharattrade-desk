@@ -1,4 +1,4 @@
-import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=16';
+import { renderIntradayChart, renderOIDistributionChart } from './charts.js?v=17';
 
 const state = {
   activeTab: 'overview',
@@ -459,7 +459,10 @@ function renderNiftyHero(payload) {
   const vIcon = nifty.verdict === 'BUY_CE' ? '▲' : nifty.verdict === 'BUY_PE' ? '▼' : '●';
   const notifGranted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
   const lv = nifty.levels || {};
-  const frameworkLabel = pro ? 'Strict 6-Gate: ST + VWAP + ADX/DI + EMA + R1/S1 + Regime' : '6-Factor F&O Confluence';
+  const totalG = pro?.totalGates || 6;
+  const frameworkLabel = pro
+    ? `Strict ${totalG}-Gate: ST + VWAP + ADX + EMA + CPR + VIX/Breadth${pro.realPcr !== null ? ' + Official PCR' : ''}`
+    : '6-Factor F&O Confluence';
   const isWait = nifty.verdict === 'WAIT';
 
   el.className = `card nifty-hero-card ${nifty.verdict}`;
@@ -468,7 +471,7 @@ function renderNiftyHero(payload) {
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <div class="hero-verdict ${vClass}">${vIcon} NIFTY: ${nifty.verdictLabel}</div>
         <span class="hero-contract">${nifty.contract}</span>
-        <span class="badge ${pro?.adx?.adx >= 20 ? 'badge-up' : 'badge-warn'}">${pro ? `ADX ${pro.adx.adx} · ${pro.cePassCount}/6 Call · ${pro.pePassCount}/6 Put` : `${nifty.score}/100`}</span>
+        <span class="badge ${pro?.adx?.adx >= 20 ? 'badge-up' : 'badge-warn'}">${pro ? `ADX ${pro.adx.adx} · ${pro.cePassCount}/${totalG} Call · ${pro.pePassCount}/${totalG} Put` : `${nifty.score}/100`}</span>
         <span class="badge badge-info">${frameworkLabel}</span>
         <span class="text-muted mono" style="font-size:11px;">${nifty.updatedAt} IST</span>
       </div>
@@ -580,13 +583,13 @@ function renderNiftySideAlert(nifty, pro) {
         <div class="level-label">Live NIFTY Alert</div>
         <div class="side-action-big ${cls}">${actionTitle}</div>
       </div>
-      <span class="badge ${badgeCls}">${isCall || isPut ? `${nifty.score}/100` : `${Math.max(nifty.cePassCount ?? 0, nifty.pePassCount ?? 0)}/6 WAIT`}</span>
+      <span class="badge ${badgeCls}">${isCall || isPut ? `${nifty.score}/100` : `${Math.max(nifty.cePassCount ?? 0, nifty.pePassCount ?? 0)}/${pro?.totalGates || 6} WAIT`}</span>
     </div>
 
     <div class="side-contract-box">
       <div>
-        <div class="level-label">${isCall || isPut ? 'Kya Lena Hai (6/6 Passed)' : 'Abhi Watch Only (Wait)'}</div>
-        <div class="side-contract-name">${isCall || isPut ? nifty.contract : `${nifty.cePassCount ?? 0}/6 Call · ${nifty.pePassCount ?? 0}/6 Put`}</div>
+        <div class="level-label">${isCall || isPut ? `Kya Lena Hai (${pro?.totalGates || 6}/${pro?.totalGates || 6} Passed)` : 'Abhi Watch Only (Wait)'}</div>
+        <div class="side-contract-name">${isCall || isPut ? nifty.contract : `${nifty.cePassCount ?? 0}/${pro?.totalGates || 6} Call · ${nifty.pePassCount ?? 0}/${pro?.totalGates || 6} Put`}</div>
         <div class="text-muted" style="font-size:10.5px;">${isCall || isPut ? `Lot: ${nifty.lotSize} qty · Confirmed Setup` : `Watch: ${nifty.contract}`}</div>
       </div>
       ${
@@ -624,12 +627,12 @@ function renderNiftySideAlert(nifty, pro) {
 
     <div class="text-secondary mono" style="font-size:11px;">
       Risk/Lot: <b class="text-warn">₹${fmtINR(nifty.riskPerLot, 0)}</b> (${pro?.optRiskPts ? `${pro.optRiskPts} pts SL` : 'tight SL'})
-      ${pro?.indexSl ? ` · Idx Risk: <b>${pro.indexRiskPts || '--'} pts</b> · Δ ${pro.delta || 0.52}` : ''}
+      ${pro?.indexSl ? ` · Idx Risk: <b>${pro.indexRiskPts || '--'} pts</b> · Δ ${pro.delta || 0.52}${pro.isLiveGreek ? ` · Θ ${pro.theta}/d · IV ${pro.iv}%` : ''}` : ''}
     </div>
     ${
       pro?.isEstimatedOpt
         ? `<div class="text-warn" style="font-size:10.3px;">⚠️ Option premium EST. (Black-Scholes on live spot) — exact LTP Angel One app mein check karein.</div>`
-        : `<div class="text-up" style="font-size:10.3px;">✅ Live Angel One NFO Option LTP · Chart-linked Δ targets (${pro?.expiry || 'Weekly'})</div>`
+        : `<div class="text-up" style="font-size:10.3px;">✅ Live Angel One NFO LTP${pro?.isLiveGreek ? ' + Official Greeks' : ''}${pro?.realPcr !== null ? ` · PCR ${pro.realPcr}` : ''}${pro?.vix ? ` · VIX ${pro.vix}` : ''}</div>`
     }
 
     <div class="side-reasons">

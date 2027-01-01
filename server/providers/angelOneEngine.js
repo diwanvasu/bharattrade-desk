@@ -191,6 +191,8 @@ export class AngelOneEngine {
     this.histCache = new Map(); // `${symbol}|${tf}` -> { fetchedAt, candles }
     this.optTokenCache = new Map(); // tradingsymbol -> { token, tradingsymbol, expiryLabel } | { missing: true }
     this.optQuoteCache = new Map(); // tradingsymbol -> { fetchedAt, quote }
+    this.pcrCache = { fetchedAt: 0, pcr: null, rawSymbol: '' };
+    this.greeksCache = new Map(); // `${underlying}:${expiry}` -> { fetchedAt, byKey }
     this.cooldownUntil = 0;
 
     this._initEmptyState();
@@ -1366,6 +1368,86 @@ export class AngelOneEngine {
     } catch {
       return null;
     }
+  }
+
+  async getLiveNiftyPCR() {
+    if (!this.jwtToken) return null;
+    if (Date.now() - this.pcrCache.fetchedAt < 45_000 && this.pcrCache.pcr !== null) {
+      return this.pcrCache;
+    }
+    try {
+      const creds = this._getCreds();
+      const r = await fetch(`${ANGEL_BASE}/rest/secure/angelbroking/marketData/v1/putCallRatio`, {
+        method: 'GET',
+        headers: this._baseHeaders(creds, true),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!r.ok) return this.pcrCache.pcr !== null ? this.pcrCache : null;
+      const j = await r.json();
+      if (j?.status && Array.isArray(j.data)) {
+        const hit = j.data.find((x) => String(x.tradingSymbol || '').toUpperCase().startsWith('NIFTY') && !String(x.tradingSymbol || '').toUpperCase().startsWith('NIFTYNXT'));
+        if (hit && Number.isFinite(Number(hit.pcr))) {
+          this.pcrCache = {
+            fetchedAt: Date.now(),
+            pcr: round(Number(hit.pcr), 2),
+            rawSymbol: String(hit.tradingSymbol || ''),
+            source: 'Angel One NFO PCR',
+          };
+          return this.pcrCache;
+        }
+      }
+      return this.pcrCache.pcr !== null ? this.pcrCache : null;
+    } catch {
+      return this.pcrCache.pcr !== null ? this.pcrCache : null;
+    }
+  }
+
+  async getLiveOptionGreeks(underlying = 'NIFTY', strike = null, optionType = 'CE') {
+    if (!this.jwtToken) return null;
+    const exp = this.getNextWeeklyExpiryIST(Date.now(), 0);
+    // Angel One optionGreek expects DDMMMYYYY (e.g. 05JAN2027)
+    const expFull = exp.label.replace(/\s+/g, '');
+    const cacheKey = `${underlying}:${expFull}`;
+    let cached = this.greeksCache.get(cacheKey);
+    if (!cached || Date.now() - cached.fetchedAt >= 45_000) {
+      try {
+        const creds = this._getCreds();
+        const r = await fetch(`${ANGEL_BASE}/rest/secure/angelbroking/marketData/v1/optionGreek`, {
+          method: 'POST',
+          headers: this._baseHeaders(creds, true),
+          body: JSON.stringify({ name: underlying, expirydate: expFull }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.status && Array.isArray(j.data) && j.data.length) {
+            const byKey = new Map();
+            for (const row of j.data) {
+              const s = Math.round(Number(row.strikePrice));
+              const t = String(row.optionType || '').toUpperCase();
+              byKey.set(`${s}:${t}`, {
+                strike: s,
+                optionType: t,
+                delta: round(Number(row.delta), 4),
+                gamma: round(Number(row.gamma), 5),
+                theta: round(Number(row.theta), 2),
+                vega: round(Number(row.vega), 2),
+                iv: round(Number(row.impliedVolatility), 2),
+                tradeVolume: Number(row.tradeVolume) || 0,
+                expiry: row.expiry || expFull,
+              });
+            }
+            cached = { fetchedAt: Date.now(), byKey, expiry: expFull };
+            this.greeksCache.set(cacheKey, cached);
+          }
+        }
+      } catch {
+        // keep stale cache if present
+      }
+    }
+    if (!cached?.byKey) return null;
+    if (strike === null) return cached;
+    return cached.byKey.get(`${Math.round(Number(strike))}:${String(optionType).toUpperCase()}`) || null;
   }
 
   getSnapshot() {
